@@ -1,0 +1,56 @@
+.touch-mode #hud1 { bottom:auto; top:5px; left:5px; transform:scale(.75); transform-origin:top left; pointer-events:none }
+.touch-mode .menu-overlay, .touch-mode #controls-screen { overflow-y:auto; justify-content:safe center; padding:10px; box-sizing:border-box }
+.touch-mode .menu-overlay > * { flex-shrink:0 }
+.touch-mode .menu-title { font-size:30px; margin:4px }
+.touch-mode .menu-btn { font-size:16px; padding:8px; margin:3px }
+
+.touch-help { display:none }
+.touch-mode .touch-help { display:block; max-width:32em; padding:0 12px }
+.touch-mode #controls-screen .keyboard-help { display:none !important }
+
+.touch-mode #minimap { width:clamp(64px,18vmin,96px); height:auto; top:max(6px,env(safe-area-inset-top)); right:calc(max(8px,env(safe-area-inset-right)) + 62px) }
+.touch-mode #tutorial-text { top:24%; width:min(64vw,480px); font-size:clamp(12px,3vmin,16px); pointer-events:none; text-shadow:0 1px 3px black }
+.touch-mode #announce { pointer-events:none }
+.touch-mode #hud1 { left:max(5px,env(safe-area-inset-left)); top:max(5px,env(safe-area-inset-top)); display:grid; grid-template-columns:auto auto; align-items:center; gap:0 6px; min-width:0 }
+.touch-mode #hud1 :is(#backstage-status,#boss-name):empty { display:none }
+.touch-mode #settings-gameplay-section { max-width:100% }
+.touch-mode .diff-row { flex-wrap:wrap; justify-content:center }
+.touch-mode #music-volume { width:clamp(70px,24vw,180px) }
+
+#touch-controls[hidden], #layout-tools[hidden], .pad-button[hidden] { display:none }
+.touch-panel-setting { display:flex; align-items:center; gap:10px; margin:4px; font-size:15px }
+#panel-mode { padding:7px; color:#e4ffeb; background:#15251c; border:1px solid #59986e; border-radius:4px }
+body.layout-editing #layout-choice { max-width:32vw }
+#touch-controls {
+    position:fixed; z-index:40; pointer-events:none; touch-action:none;
+    inset:max(6px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
+}
+#touch-look { position:fixed; inset:0; pointer-events:auto; touch-action:none }
+#touch-controls [data-input] {
+    position:absolute; pointer-events:auto; touch-action:none; border-radius:50%;
+    display:grid; place-items:center; padding:0; border:1.5px solid #c0ddd0;
+    background:radial-gradient(circle at 35% 25%,#314b40df,#101e18df); color:white;
+    box-shadow:0 2px 6px #0008,inset 0 0 0 2px #ffffff12;
+}
+#touch-controls [hidden] { display:none }
+.pad-button svg { width:56%; height:56%; pointer-events:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round }
+#touch-controls [data-input=fire] { color:#ffe8cd; border-color:#f6bd85; background:#63391ee6 }
+#touch-controls [data-input=fire] svg { fill:currentColor; stroke-width:1 }
+#touch-controls [data-input=Escape] svg { stroke-width:4 }
+#touch-controls .pressed { filter:brightness(1.55) }
+#touch-stick span { width:36%; height:36%; background:#cee3d6c9; border-radius:50%; pointer-events:none }
+body.layout-editing #touch-controls { z-index:502; bottom:calc(var(--tools-height) + 8px); background:radial-gradient(#9fbfaa44 1px,transparent 1px) 0 0 / 18px 18px,#101b18; border-radius:8px; pointer-events:auto }
+body.layout-editing #touch-look { position:absolute }
+body.layout-editing #settings-screen { visibility:hidden }
+body.layout-editing { background:#101b18 }
+body.layout-editing #touch-controls .selected { outline:3px solid #76ffae; outline-offset:1px; z-index:2 }
+#layout-tools { position:fixed; z-index:503; inset:auto 0 0; padding:7px max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); background:#15251e; color:white; font:14px system-ui; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:5px 16px }
+.layout-options,.layout-commands { display:flex; align-items:center; gap:8px; justify-content:center }
+.layout-options label { display:grid; font-size:12px; text-align:center }
+.layout-options input { width:clamp(64px,18vw,128px); accent-color:#76ffae }
+#layout-tools button,#layout-choice { color:#fff; font:inherit; border:1px solid #729586; background:#223b30; border-radius:6px; padding:6px 9px; min-height:34px }
+#layout-tools #layout-save { background:#9aefb9; border-color:#9aefb9; color:#0e2818 }
+#touch-legend { display:none }
+.touch-mode #touch-legend { display:grid; grid-template-columns:repeat(2,auto); gap:4px 16px; margin:8px; flex-shrink:0 }
+#touch-legend > span { display:flex; align-items:center; gap:8px; font:14px system-ui }
+#touch-legend svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }

@@ -1,0 +1,13 @@
+{
+  "mesh_objects": 44,
+  "triangles": 1820,
+  "bones": 30,
+  "animations": [
+    "Aim",
+    "Idle",
+    "Jump",
+    "Reload",
+    "Run",
+    "Walk"
+  ]
+}

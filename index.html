@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>3D FPS – Arena</title>
+    <!-- Yandex Games SDK -->
+    <script>
+        // Создаём промис заранее, чтобы game.js мог на него подписаться
+        // независимо от того, когда именно догрузится и сработает sdk.js.
+        window.yandexSdkPromise = new Promise((resolve) => {
+            window.__resolveYandexSdkPromise = resolve;
+        });
+
+        // Вызывается через onload после загрузки /sdk.js — это ровно та схема
+        // подключения (async + onload="initSDK()"), которую требует документация:
+        // https://yandex.ru/dev/games/doc/ru/sdk/sdk-about#connect
+        async function initSDK() {
+            try {
+                const sdk = await YaGames.init();
+                window.ysdk = sdk;
+                window.__resolveYandexSdkPromise(sdk);
+            } catch (error) {
+                console.error('Failed to initialize Yandex Games SDK', error);
+                window.__resolveYandexSdkPromise(null);
+            }
+        }
+
+        // Если sdk.js не загрузился (например, локальный запуск вне платформы),
+        // не даём промису повиснуть навсегда.
+        function initSDKFallback() {
+            console.warn('Yandex Games SDK script failed to load (/sdk.js) — running without platform SDK');
+            window.__resolveYandexSdkPromise(null);
+        }
+    </script>
+    <script async src="/sdk.js" onload="initSDK()" onerror="initSDKFallback()"></script>
+    <style>
+        :root { --hud-bg: rgba(0,0,0,0.75); --hud-text: #0f0; }
+        * { margin:0; padding:0; box-sizing:border-box; }
+        html, body {
+            width:100%; height:100%; overflow:hidden; overscroll-behavior:none;
+            background:#000; font-family:'Courier New',monospace;
+            user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
+        }
+        input { user-select:text; -webkit-user-select:text; }
+        canvas { display:block; position:fixed; top:0; left:0; width:100%; height:100%; }
+
+        #game-view { position:fixed; inset:0; overflow:hidden; }
+        #game-view > canvas { position:absolute; inset:0; width:100%; height:100%; }
+        .combat-feedback { position:absolute; inset:0; z-index:11; pointer-events:none; --damage-opacity:0; }
+        .combat-feedback[hidden] { display:none; }
+        .combat-feedback::before { content:''; position:absolute; inset:0; opacity:var(--damage-opacity);
+            background:radial-gradient(ellipse at center, rgba(220,15,20,.02) 28%, rgba(205,12,18,.4) 65%, rgba(170,0,8,.95) 100%); }
+        .combat-feedback-second { display:none; }
+        #game-view.split-screen .combat-feedback { right:50%; }
+        #game-view.split-screen .combat-feedback-second { display:block; left:50%; right:0; }
+        .combat-hit-marker { position:absolute; left:50%; top:50%; width:26px; height:26px;
+            transform:translate(-50%,-50%); opacity:0; filter:drop-shadow(0 1px 2px #000); }
+        .combat-hit-marker::before, .combat-hit-marker::after { content:''; position:absolute;
+            inset:0; background:linear-gradient(currentColor,currentColor) center top / 2px 7px no-repeat,
+                linear-gradient(currentColor,currentColor) center bottom / 2px 7px no-repeat; transform:rotate(45deg); }
+        .combat-hit-marker::after { transform:rotate(-45deg); }
+        #crosshair1, #crosshair2 {
+            position:absolute; pointer-events:none; z-index:10;
+            width:0; height:0;
+        }
+        #crosshair1 { top:50%; left:50%; transform:translate(-50%,-50%); }
+        #settings-screen { overflow-y:auto; justify-content:safe center; }
+        #ghost-source { background:#15251c; }
+        #rift-blackout { position:fixed; inset:0; z-index:9999; background:#000; opacity:0; pointer-events:none; }
+        #sniper-scope {
+            position:absolute; z-index:9; pointer-events:none; left:50%; top:50%;
+            transform:translate(-50%,-50%); width:83vmin; height:83vmin; border-radius:50%;
+            border:3px solid #13181a; box-shadow:0 0 0 150vmax rgba(2,5,7,.94), inset 0 0 4vmin rgba(0,0,0,.45);
+        }
+        #game-view.split-screen #crosshair1 { left:25%; }
+        #game-view.split-screen #crosshair2 { display:block; }
+        #crosshair2 { display:none; top:50%; left:75%; transform:translate(-50%,-50%); }
+
+        .reload-indicator {
+            --reload-progress: 0deg;
+            position:absolute;
+            top:50%; left:50%;
+            width:58px; height:58px;
+            transform:translate(-50%,-50%) rotate(-90deg);
+            border-radius:50%;
+            background:conic-gradient(#ffb000 var(--reload-progress), rgba(255,255,255,0.16) 0deg);
+            -webkit-mask:radial-gradient(circle, transparent 57%, #000 60%);
+            mask:radial-gradient(circle, transparent 57%, #000 60%);
+            opacity:0;
+            filter:drop-shadow(0 0 5px #ff9900);
+            transition:opacity 0.12s ease;
+        }
+        #crosshair1.reloading .reload-indicator,
+        #crosshair2.reloading .reload-indicator { opacity:1; }
+        .crosshair-mark {
+            --crosshair-color:#00ff00;
+            --crosshair-size:14px;
+            position:absolute; top:50%; left:50%;
+            width:var(--crosshair-size); height:var(--crosshair-size);
+            transform:translate(-50%, -50%);
+            color:var(--crosshair-color); pointer-events:none; z-index:1;
+            background:linear-gradient(currentColor, currentColor) center / 2px 100% no-repeat,
+                       linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat;
+            filter:drop-shadow(0 0 1px #000) drop-shadow(0 0 2px currentColor);
+        }
+        .crosshair-mark[data-shape="dot"] {
+            width:calc(var(--crosshair-size) / 3); height:calc(var(--crosshair-size) / 3);
+            border-radius:50%; background:currentColor;
+        }
+        .crosshair-mark[data-shape="circle"] {
+            box-sizing:border-box; border:2px solid currentColor;
+            border-radius:50%; background:none;
+        }
+
+        .hud {
+            position:fixed; bottom:30px; background:var(--hud-bg); color:var(--hud-text);
+            padding:8px 14px; border-radius:6px; z-index:10; font-size:12px; line-height:1.5;
+            border:1px solid rgba(0,255,0,0.3); backdrop-filter:blur(4px); min-width:180px;
+        }
+        #hud1 { left:15px; }
+        #hud2 { right:15px; display:none; }
+        .hud .label { color:#aaa; font-size:9px; text-transform:uppercase; }
+        .hud .value { font-weight:bold; font-size:14px; }
+        .hud .ammo { color:#ffcc00; }
+        .hud .health { color:#ff5555; }
+
+        #pickup-hint1, #pickup-hint2 {
+            position:fixed; bottom:100px; color:#0f0; font-size:12px; z-index:15;
+            display:none; background:rgba(0,0,0,0.7); padding:4px 10px; border-radius:4px;
+        }
+        #pickup-hint1 { left:15px; }
+        #pickup-hint2 { right:15px; display:none; }
+
+        .reload-bar {
+            position:fixed; bottom:90px; height:4px; background:rgba(255,255,255,0.2);
+            border-radius:2px; z-index:10; opacity:0; transition:opacity 0.2s;
+        }
+        #reload-bar1 { left:15px; width:50px; }
+        #reload-bar2 { right:15px; width:50px; display:none; }
+        .reload-fill { height:100%; background:#ffaa00; border-radius:2px; width:0%; transition:width 0.1s linear; }
+
+        #minimap {
+            position:fixed; top:16px; right:16px; left:auto;
+            width:180px; height:180px; display:none; z-index:20;
+            border:2px solid rgba(0,255,0,0.65); border-radius:8px;
+            background:rgba(4,10,16,0.88); box-shadow:0 0 14px rgba(0,255,0,0.25);
+            pointer-events:none;
+        }
+
+        #announce {
+            position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+            color:#fff; font-size:26px; z-index:50; text-shadow:0 0 15px #00f; display:none;
+        }
+
+        #death-screen {
+            position:fixed; inset:0; background:rgba(0,0,0,0.85);
+            color:red; z-index:200; display:none; align-items:center; justify-content:center;
+            flex-direction:column; font-size:40px;
+        }
+        #death-screen button { margin-top:20px; padding:10px 30px; font-size:20px; cursor:pointer; }
+
+        .menu-overlay {
+            position:fixed; inset:0; display:flex; align-items:center; justify-content:center;
+            background:rgba(0,0,0,0.9); z-index:300; flex-direction:column;
+            color:#fff; font-family:'Courier New',monospace;
+        }
+        .menu-hidden { display:none; }
+        .menu-title { font-size:44px; margin-bottom:30px; text-shadow:0 0 20px #0f0; }
+        .menu-btn {
+            background:transparent; border:2px solid #0f0; color:#0f0;
+            padding:10px 30px; margin:8px; font-size:18px; cursor:pointer;
+            border-radius:4px; transition:0.2s; width:250px; text-align:center;
+        }
+        .menu-btn:hover { background:#0f0; color:#000; }
+
+        .settings-panel {
+            width:min(420px, calc(100vw - 40px)); padding:24px;
+            border:1px solid rgba(0,255,0,0.45); border-radius:8px;
+            background:rgba(0,18,8,0.7); box-shadow:0 0 24px rgba(0,255,0,0.14);
+        }
+        .setting-row {
+            display:grid; grid-template-columns:1fr auto; align-items:center;
+            gap:14px; padding:14px 0; border-bottom:1px solid rgba(0,255,0,0.18);
+        }
+        .setting-row:last-child { border-bottom:0; }
+        .setting-label { color:#fff; font-size:16px; }
+        .setting-control { display:flex; align-items:center; gap:10px; color:#0f0; }
+        #music-volume { width:180px; accent-color:#0f0; cursor:pointer; }
+        #music-volume-value { min-width:42px; text-align:right; }
+        #crosshair-settings h2 { margin:0; font-size:18px; }
+        .settings-panel + .settings-panel { margin-top:12px; }
+        #settings-screen .settings-panel { box-sizing:border-box; flex-shrink:0; }
+        .crosshair-preview {
+            position:relative; height:56px; margin-top:12px;
+            border:1px solid rgba(0,255,0,0.18); border-radius:4px;
+            background:#101a15;
+        }
+        #crosshair-shape { width:auto; background:#15251c; font:inherit; }
+        #crosshair-color { width:52px; height:32px; cursor:pointer; }
+        #crosshair-size { width:clamp(72px, 24vw, 138px); accent-color:#0f0; cursor:pointer; }
+        #crosshair-size-value { min-width:4ch; text-align:right; }
+        #crosshair-reset { width:auto; margin-top:12px; }
+        .toggle-btn {
+            min-width:92px; padding:7px 12px; border:1px solid #0f0; border-radius:4px;
+            background:#0f0; color:#000; font:inherit; cursor:pointer;
+        }
+        .toggle-btn.off { background:transparent; color:#aaa; border-color:#777; }
+
+        .diff-row { display:flex; gap:10px; margin-bottom:22px; }
+        .diff-btn {
+            background:transparent; border:2px solid #0f0; color:#0f0;
+            padding:8px 12px; font-size:13px; cursor:pointer; border-radius:4px;
+            width:110px; text-align:center; transition:0.2s;
+        }
+        .diff-btn:hover { background:rgba(0,255,0,0.2); }
+        .diff-btn.active { background:#0f0; color:#000; box-shadow:0 0 12px #0f0; }
+        .diff-label { font-size:14px; color:#aaa; margin-bottom:8px; text-transform:uppercase; letter-spacing:1px; }
+
+        /* Экран выбора карты */
+        #map-select-screen { overflow:auto; justify-content:safe center; padding:16px; box-sizing:border-box; }
+        .map-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; width:min(780px,94vw); margin-bottom:12px; }
+        .map-btn { background:#101b22; border:1px solid #405762; color:#e4eef0; padding:0 0 7px; overflow:hidden; cursor:pointer; border-radius:6px; font:600 14px system-ui,sans-serif; }
+        .map-btn:hover,.map-btn.active,.map-btn:focus-visible { border-color:#65e6c4; box-shadow:0 0 0 1px #65e6c4; }
+        .map-thumb { display:block; width:100%; aspect-ratio:2.2; object-fit:cover; margin-bottom:6px; }
+        @media(max-width:620px){.map-grid {grid-template-columns:repeat(3,minmax(0,1fr));}}
+
+        .map-thumb-harbor::before { left:22px; width:26px; height:30px; background:#b03a2e; }
+        .map-thumb-harbor::after { left:60px; width:26px; height:22px; background:#2e6f9e; }
+
+        #tutorial-text {
+            white-space: pre-line; max-width: min(90vw, 680px);
+            position:fixed; top:20px; left:50%; transform:translateX(-50%);
+            color:#fff; font-size:20px; z-index:400; text-align:center; display:none;
+        }
+
+        /* Экран управления */
+        #controls-screen {
+            position:fixed; inset:0; background:rgba(0,0,0,0.95); z-index:500;
+            display:none; flex-direction:column; align-items:center; justify-content:center;
+            color:#fff; font-size:16px; line-height:2;
+        }
+        #controls-screen button { margin-top:20px; }
+/* ===================== ЗАСТАВКА (SPLASH SCREEN) ===================== */
+#splash-screen {
+    position: fixed; inset: 0; z-index: 1000;
+    background: radial-gradient(ellipse at 50% 45%, #041405 0%, #010601 65%, #000 100%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-family: 'Courier New', monospace; color: #0f0; overflow: hidden;
+    cursor: pointer; transition: opacity .55s ease, filter .55s ease;
+}
+#splash-screen.splash-hide { opacity: 0; filter: brightness(3) blur(6px); pointer-events: none; }
+
+/* уходящая перспективная сетка пола, как в старых 3D-шутерах */
+#splash-grid {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 55%;
+    background-image:
+        linear-gradient(rgba(0,255,60,0.35) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,255,60,0.35) 1px, transparent 1px);
+    background-size: 60px 60px;
+    transform: perspective(260px) rotateX(62deg);
+    transform-origin: bottom;
+    animation: splash-grid-move 1.6s linear infinite;
+    mask-image: linear-gradient(to top, #000 20%, transparent 95%);
+    -webkit-mask-image: linear-gradient(to top, #000 20%, transparent 95%);
+    opacity: .8;
+}
+@keyframes splash-grid-move { from { background-position: 0 0; } to { background-position: 0 60px; } }
+
+#splash-vignette {
+    position: absolute; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 180px 60px rgba(0,0,0,0.9);
+}
+#splash-scanlines {
+    position: absolute; inset: 0; pointer-events: none; opacity: .35;
+    background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px, rgba(0,255,60,0.06) 3px, rgba(0,0,0,0) 4px);
+    animation: splash-flicker 6s infinite;
+}
+@keyframes splash-flicker {
+    0%, 96%, 100% { opacity: .35; }
+    97% { opacity: .12; }
+    98% { opacity: .5; }
+}
+
+#splash-content { position: relative; z-index: 2; text-align: center; }
+
+.splash-brackets { position: relative; padding: 26px 60px; }
+.splash-brackets::before, .splash-brackets::after,
+.splash-brackets span.bl, .splash-brackets span.br { position:absolute; width:34px; height:34px; }
+.splash-brackets::before { content:''; top:0; left:0; border-top:3px solid #0f0; border-left:3px solid #0f0; filter: drop-shadow(0 0 5px #0f0); }
+.splash-brackets::after  { content:''; top:0; right:0; border-top:3px solid #0f0; border-right:3px solid #0f0; filter: drop-shadow(0 0 5px #0f0); }
+.splash-brackets span.bl { bottom:0; left:0; border-bottom:3px solid #0f0; border-left:3px solid #0f0; filter: drop-shadow(0 0 5px #0f0); }
+.splash-brackets span.br { bottom:0; right:0; border-bottom:3px solid #0f0; border-right:3px solid #0f0; filter: drop-shadow(0 0 5px #0f0); }
+
+#splash-title {
+    font-size: 78px; font-weight: bold; letter-spacing: 14px; margin: 0 0 6px 6px;
+    color: #eaffea; position: relative;
+    text-shadow: 0 0 12px #0f0, 0 0 28px #0f0, 0 0 60px rgba(0,255,60,0.6);
+    animation: splash-title-flicker 3.2s infinite;
+}
+#splash-title::before, #splash-title::after {
+    content: 'АРЕНА'; position: absolute; left: 6px; top: 0; width: 100%;
+    clip-path: inset(0 0 0 0); opacity: .85;
+}
+#splash-title::before { color: #ff2b6d; animation: splash-glitch-1 2.4s infinite linear; }
+#splash-title::after  { color: #24d6ff; animation: splash-glitch-2 2.6s infinite linear; }
+@keyframes splash-glitch-1 {
+    0%, 100% { clip-path: inset(0 0 92% 0); transform: translate(0,0); }
+    10% { clip-path: inset(10% 0 70% 0); transform: translate(-3px,0); }
+    20% { clip-path: inset(60% 0 5% 0); transform: translate(3px,0); }
+    30% { clip-path: inset(30% 0 50% 0); transform: translate(-2px,0); }
+    40%, 96% { clip-path: inset(0 0 100% 0); transform: translate(0,0); }
+}
+@keyframes splash-glitch-2 {
+    0%, 100% { clip-path: inset(80% 0 0 0); transform: translate(0,0); }
+    15% { clip-path: inset(20% 0 60% 0); transform: translate(3px,0); }
+    25% { clip-path: inset(70% 0 10% 0); transform: translate(-3px,0); }
+    45%, 96% { clip-path: inset(100% 0 0 0); transform: translate(0,0); }
+}
+@keyframes splash-title-flicker {
+    0%, 92%, 100% { opacity: 1; }
+    93% { opacity: .55; }
+    94% { opacity: 1; }
+    95% { opacity: .35; }
+}
+
+#splash-subtitle {
+    font-size: 14px; letter-spacing: 8px; color: #7dffb0; opacity: .85;
+    margin-bottom: 34px; text-transform: uppercase;
+}
+
+#splash-loadbar-wrap {
+    width: 380px; max-width: 70vw; margin: 0 auto 14px; height: 10px;
+    background: rgba(0,255,60,0.1); border: 1px solid rgba(0,255,60,0.5);
+    border-radius: 2px; overflow: hidden; box-shadow: 0 0 10px rgba(0,255,60,0.25) inset;
+}
+#splash-loadbar-fill {
+    height: 100%; width: 0%; background: linear-gradient(90deg, #0a5c1e, #2bff6e, #0a5c1e);
+    background-size: 200% 100%; animation: splash-bar-shimmer 1.2s linear infinite;
+    box-shadow: 0 0 12px #2bff6e; transition: width .12s linear;
+}
+@keyframes splash-bar-shimmer { from { background-position: 0 0; } to { background-position: 200% 0; } }
+
+#splash-percent { font-size: 12px; letter-spacing: 3px; color: #9dffbb; margin-bottom: 18px; }
+
+#splash-log {
+    height: 90px; width: 380px; max-width: 70vw; margin: 0 auto 26px; text-align: left;
+    font-size: 11px; line-height: 1.6; color: #4dd977; opacity: .9;
+}
+#splash-log div { white-space: nowrap; overflow: hidden; }
+
+#splash-prompt {
+    font-size: 15px; letter-spacing: 4px; color: #eaffea; text-shadow: 0 0 10px #0f0;
+    animation: splash-blink 1s step-start infinite; visibility: hidden;
+}
+#splash-prompt.show { visibility: visible; }
+@keyframes splash-blink { 50% { opacity: 0; } }
+    #main-menu { overflow-y:auto; justify-content:flex-start; padding:24px 0; box-sizing:border-box; }
+        #main-menu .menu-btn { flex-shrink:0; }
+        #credits-dialog { background:#101a12; color:#fff; border:1px solid #0f0; border-radius:8px; width:min(760px,85vw); max-height:85vh; padding:24px; font-family:'Courier New',monospace; }
+        #credits-dialog::backdrop { background:rgba(0,0,0,.85); }
+        #credits-content { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.6; }
+        #credits-dialog a { color:#80ff9a; }
+    </style>
+<link rel="stylesheet" href="touch.css?v=panel2">
+</head>
+<body>
+<!-- ===================== ЗАСТАВКА ===================== -->
+<div id="splash-screen">
+    <div id="splash-grid"></div>
+    <div id="splash-scanlines"></div>
+    <div id="splash-vignette"></div>
+    <div id="splash-content">
+        <div class="splash-brackets">
+            <span class="bl"></span><span class="br"></span>
+            <div id="splash-title" data-text="ARENA">ARENA</div>
+        </div>
+        <div id="splash-subtitle">Tactical Combat Simulation</div>
+        <div id="splash-loadbar-wrap"><div id="splash-loadbar-fill"></div></div>
+        <div id="splash-percent">LOADING... 0%</div>
+        <div id="splash-log"></div>
+        <div id="splash-prompt">[ PRESS ANY KEY ]</div>
+    </div>
+</div>
+
+<!-- Прицелы -->
+<div id="rift-blackout" aria-hidden="true"></div>
+<div id="game-view">
+<div id="sniper-scope" hidden aria-hidden="true"></div>
+<div id="crosshair1" aria-hidden="true"><div class="crosshair-mark"></div><div class="reload-indicator"></div></div>
+<div id="crosshair2" aria-hidden="true"><div class="crosshair-mark"></div><div class="reload-indicator"></div></div>
+</div>
+<div id="search-hint" hidden role="status" style="position:fixed;top:212px;right:16px;max-width:210px;padding:8px 12px;background:#15202e;color:#ffe1a0;font:14px system-ui;z-index:20;pointer-events:none"></div>
+<canvas id="minimap" width="180" height="180" aria-label="Мини-карта с расположением врагов" data-i18n-aria="minimap_label"></canvas>
+
+<!-- HUD 1 -->
+<div id="hud1" class="hud">
+    <div class="label" data-i18n="label_health">❤️ Здоровье</div><div class="value health" id="health1">100</div>
+    <div class="label" data-i18n="label_wave">🌊 Волна</div><div class="value" id="wave1">1</div>
+    <div id="invasion-hud" hidden style="grid-column:1/-1;color:#ff9b9b;white-space:pre-line;font-size:12px"></div>
+    <div class="label" data-i18n="label_enemies">👾 Врагов на карте:</div><div class="value" id="enemy-count">0</div><div id="backstage-status" style="color:#ffb568;font-weight:bold" hidden></div><strong id="boss-name" style="color:#ffb568"></strong>
+    <div class="label" id="base-label" style="display:none;" data-i18n="label_base">🏰 База</div><div class="value" id="base-health" style="display:none;color:#55ddff;">100</div>
+    <div class="label" data-i18n="label_weapon">🔫 Оружие</div><div class="value" id="weapon1">Пистолет</div>
+    <div class="label" data-i18n="label_ammo">🔫 Патроны</div><div class="value ammo" id="ammo1">12 / 200</div>
+    <div class="label" data-i18n="label_grenades">💣 Гранаты</div><div class="value" id="grenades1">3</div>
+    <div class="label" data-i18n="label_strikes">🎯 Авиаудары</div><div class="value" id="strikes1">1</div>
+    <div class="label" data-i18n="label_kills">💀 Убийств</div><div class="value" id="kills1">0</div>
+    <div class="label" data-i18n="label_detector">🔍 Детектор</div><div class="value" id="detector1">0</div>
+</div>
+
+<!-- HUD 2 -->
+<div id="hud2" class="hud" style="display:none;">
+    <div class="label" data-i18n="hud2_player">ИГРОК 2 ❤️</div><div class="value health" id="health2">100</div>
+    <div class="label" data-i18n="label_weapon">🔫 Оружие</div><div class="value" id="weapon2">Пистолет</div>
+    <div class="label" data-i18n="label_ammo">🔫 Патроны</div><div class="value ammo" id="ammo2">12 / 200</div>
+    <div class="label" data-i18n="label_grenades">💣 Гранаты</div><div class="value" id="grenades2">3</div>
+    <div class="label" data-i18n="label_strikes">🎯 Авиаудары</div><div class="value" id="strikes2">1</div>
+    <div class="label" data-i18n="label_kills">💀 Убийств</div><div class="value" id="kills2">0</div>
+    <div class="label" data-i18n="label_detector">🔍 Детектор</div><div class="value" id="detector2">0</div>
+</div>
+
+<div id="pickup-hint1" data-i18n="pickup_hint1">Нажми E, чтобы подобрать</div>
+<div id="pickup-hint2" style="display:none;" data-i18n="pickup_hint2">Нажми NumPad-, чтобы подобрать</div>
+<div id="reload-bar1"><div id="reload-fill1" class="reload-fill"></div></div>
+<div id="reload-bar2" style="display:none;"><div id="reload-fill2" class="reload-fill"></div></div>
+<div id="announce"></div>
+<div id="net-match-hud" hidden role="status" style="position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:12; padding:8px 14px; background:#111e; border:1px solid #48645b; color:#e7fff5; text-align:center; pointer-events:none; max-width:76vw;"></div>
+<div id="net-result" class="menu-overlay menu-hidden">
+    <div id="net-result-title" class="menu-title"></div>
+    <p id="net-result-details"></p>
+    <button id="net-result-close" class="menu-btn" data-i18n="btn_back">Назад</button>
+</div>
+
+<div id="death-screen">
+    <div id="death-title">ВЫ ПОГИБЛИ</div>
+    <div id="death-kills" style="font-size:24px; margin-top:10px;">Убийств: 0</div>
+    <p id="death-advice" style="max-width:560px;padding:0 16px;font:16px/1.5 system-ui"></p>
+    <button id="restart-btn" data-i18n="btn_restart">Начать заново</button>
+    <button id="death-map-btn" data-i18n="btn_new_map">Выбрать новую карту</button>
+    <button id="death-menu-btn" data-i18n="btn_death_menu">Выйти в главное меню</button>
+</div>
+
+<div id="tutorial-text"></div>
+<div id="story-subtitle" hidden role="log" aria-live="polite"><div class="story-speaker"></div><div class="story-line"></div></div>
+<div id="story-preview" hidden>
+    <div class="story-toolbar"><strong id="story-preview-title"></strong><button id="story-close" type="button"></button></div>
+    <div class="story-preview-bottom">
+        <div id="story-preview-meta"></div>
+        <div class="story-speaker" id="story-preview-speaker"></div><p id="story-preview-line"></p>
+        <button id="story-continue" type="button"></button>
+        <details id="story-tools"><summary id="story-tools-title"></summary>
+        <div class="story-controls"><button id="story-prev" type="button">←</button><button id="story-play" type="button"></button><button id="story-next" type="button">→</button><button id="story-replay" type="button"></button></div>
+        <label id="story-line-label" for="story-line-select"></label><select id="story-line-select"></select>
+        <p id="story-preview-hint"></p>
+        </details>
+    </div>
+</div>
+<style>
+    #story-subtitle {position:fixed;bottom:var(--story-caption-bottom,max(24px,env(safe-area-inset-bottom)));right:16px;width:min(650px,calc(100vw - 400px));padding:10px 16px;box-sizing:border-box;background:#06151cf2;border-left:3px solid #65e6c4;color:#fff;font:17px/1.5 system-ui;z-index:18;pointer-events:none;text-shadow:0 1px 2px #000;}
+    .story-speaker {font:700 13px/1.5 system-ui;letter-spacing:.06em;color:#93f8dc;margin-bottom:4px;}
+    #story-preview {position:fixed;inset:0;z-index:120;color:#fff;font:16px/1.5 system-ui;pointer-events:none;}
+    .story-toolbar {position:absolute;inset:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#071821ed;padding:12px 20px;pointer-events:auto;}
+    .story-preview-bottom {position:absolute;inset:auto 0 0;background:#071821f5;padding:12px max(16px,calc((100vw - 800px)/2));max-height:45vh;overflow-y:auto;pointer-events:auto;}
+    .story-preview-bottom:has(#story-tools[open]) {max-height:75vh;}
+    #story-tools {margin-top:8px;} #story-tools summary {cursor:pointer;color:#a6e5dc;padding:8px 0;font-size:14px;}
+    #story-preview-line {font-size:clamp(17px,2.4vw,25px);min-height:3em;margin:8px 0 16px;}
+    #story-preview-meta,#story-preview-hint {color:#b4cad3;font-size:13px;}
+    .story-controls {display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;}
+    #story-preview button,#story-preview select,.admin-story select,.admin-story button {background:#15323a;color:#effffe;border:1px solid #77c6bd;padding:9px 14px;min-height:44px;font:inherit;cursor:pointer;}
+    #story-preview select {width:100%;margin-top:5px;}
+    #story-preview #story-continue {background:#20665d;color:#fff;border:2px solid #8affe4;font-weight:700;width:100%;min-height:48px;}
+    .admin-story {width:min(600px,90vw);display:grid;gap:10px;padding:18px 0;border-block:1px solid #5a8689;margin:18px 0;color:#e9ffff;font:15px/1.5 system-ui;}
+    .admin-story label {display:grid;gap:5px;} .admin-story select {width:100%;min-width:0;white-space:normal;}
+    .admin-story p {margin:0;color:#bdd2d7;}
+    @media(max-width:900px) {#story-subtitle {left:8px;right:8px;bottom:var(--story-caption-bottom,120px);width:auto;font-size:14px;padding:9px 12px;}}
+    .touch-mode #story-subtitle {left:8px;right:8px;width:auto;bottom:var(--story-caption-bottom,max(190px,29vh));font-size:14px;}
+    .touch-mode.story-subtitles-on #hud1 {top:auto;bottom:max(190px,26vh);grid-template-columns:repeat(4,auto);transform:none;padding:4px 6px;gap:0 6px;}
+    .touch-mode.story-subtitles-on #hud1 .value {font:700 11px/1.2 system-ui;}
+    .touch-mode.story-subtitles-on #hud1 .label {font:8px/1.2 system-ui;}
+    .touch-mode.story-subtitles-on:has(#story-subtitle[data-blocking="true"]) #hud1 {bottom:max(8px,env(safe-area-inset-bottom));}
+    @media(max-width:600px) {.story-toolbar {font-size:13px;padding:8px;} .story-preview-bottom {padding:10px 12px;} #story-preview-line {font-size:18px;min-height:0;margin:6px 0 12px;}}
+    @media(max-height:500px) and (orientation:landscape) {#story-subtitle {left:auto;right:8px;bottom:var(--story-caption-bottom,8px);width:calc(100vw - 380px);font-size:12px;padding:6px 10px;} .story-subtitles-on #hud1 {bottom:8px;padding:4px 6px;gap:0 6px;} .story-subtitles-on #hud1 .value {font:700 11px/1.2 system-ui;} .story-subtitles-on #hud1 .label {font:8px/1.2 system-ui;} .touch-mode #story-subtitle {left:160px;right:170px;width:auto;bottom:var(--story-caption-bottom,8px);font-size:12px;} .touch-mode.story-subtitles-on #hud1 {top:auto;bottom:8px;left:160px;right:170px;max-width:none;}}
+</style>
+<div id="mission-objective" hidden role="status"></div>
+<style>
+    [hidden] { display:none !important; }
+    #btn-campaign { background:#173f43; color:#effffe; border:2px solid #6be4da; font-weight:700; min-height:58px; }
+    #btn-campaign:hover { background:#20545a; color:#effffe; }
+    #btn-campaign:focus-visible { outline:2px solid #effffe; outline-offset:4px; }
+    .campaign-picker { display:flex; gap:8px; width:min(340px,88vw); margin:8px 0 16px; }
+    .campaign-picker select { min-width:0; flex:1; padding:9px; background:#152327; color:#edffff; border:1px solid #6baca7; }
+    .campaign-picker button, #training-actions button { padding:8px; background:#152327; color:#edffff; border:1px solid #6baca7; cursor:pointer; }
+    .other-modes { width:min(380px,92vw); text-align:center; margin:12px 0; }
+    .other-modes summary { cursor:pointer; font:18px system-ui; color:#9af7ed; padding:12px; }
+    .other-modes p { font:14px/1.5 system-ui; color:#d5e5e6; padding:0 12px; }
+    .other-modes .menu-btn { max-width:90%; }
+    #mission-objective { position:fixed; top:14px; left:14px; width:min(430px,calc(100vw - 245px)); box-sizing:border-box; padding:12px 16px; background:#091b23ee; border-left:3px solid #74f5dd; color:#f2fffc; white-space:pre-line; font:15px/1.5 system-ui; z-index:15; pointer-events:none; text-shadow:0 1px 2px #000; }
+    .operation-panel { position:fixed; inset:0; z-index:110; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; background:#06121bf5; color:#effffe; text-align:center; font:17px/1.6 system-ui; overflow:auto; }
+    .operation-panel .menu-btn { width:min(460px,90vw); white-space:normal; height:auto; min-height:50px; }
+    #pause-menu { overflow-y:auto; justify-content:safe center; padding:24px 12px; box-sizing:border-box; }
+    #training-actions { display:grid; gap:6px; width:min(360px,90vw); margin:12px 0; padding:12px 0; border-top:1px solid #6baca7; border-bottom:1px solid #6baca7; }
+    #training-actions .menu-btn { width:100%; min-height:46px; margin:0; padding:10px 12px; font-size:16px; }
+    #tutorial-text { background:#08131cf0; color:#fff; padding:14px; box-sizing:border-box; text-shadow:0 1px 2px #000; max-width:min(560px,92vw); font:16px/1.5 system-ui; }
+    #hud1 { display:grid; grid-template-columns:repeat(4,auto); gap:2px 12px; min-width:0; max-width:calc(100vw - 30px); background:#07141eee; color:#e4fffa; }
+    #hud1 .label { font-size:10px; color:#c1d3d9; align-self:center; }
+    #hud1 .value { font:700 15px/1.5 system-ui; }
+    .touch-mode #hud1 { top:auto; bottom:max(170px,28vh); left:8px; transform:none; max-width:calc(100vw - 16px); pointer-events:none; }
+    .touch-mode #mission-objective { width:calc(100vw - 190px); max-width:430px; }
+    .touch-mode #tutorial-text { top:170px; }
+    @media(max-width:600px) {
+        #mission-objective { top:8px; left:8px; width:calc(100vw - 148px); padding:7px; font-size:12px; }
+        #minimap { width:125px; height:125px; right:8px; top:8px; }
+        #hud1 { left:8px; bottom:8px; padding:6px 8px; gap:0 6px; }
+        #hud1 .label {font-size:8px;} #hud1 .value {font-size:12px;}
+        #tutorial-text { font-size:13px; }
+    }
+</style>
+<div id="operation-choice" class="operation-panel" hidden></div>
+<div id="operation-result" class="operation-panel" hidden></div>
+
+<!-- Главное меню -->
+<div id="main-menu" class="menu-overlay">
+    <div class="menu-title" data-i18n="menu_title">ARENA</div>
+    <button class="menu-btn" id="btn-campaign" data-i18n="btn_campaign">Campaign</button>
+    <label id="mission-label" for="campaign-select"></label>
+    <div class="campaign-picker"><select id="campaign-select"></select><button id="campaign-launch" type="button" aria-label="Start selected mission">▶</button></div>
+    <button class="menu-btn" id="btn-tutorial" data-i18n="btn_tutorial">Tutorial</button>
+    <details class="other-modes"><summary id="other-modes-title"></summary>
+    <p id="mode-description"></p>
+    <button class="menu-btn" id="btn-solo" data-i18n="btn_solo">Solo Game</button>
+    <button class="menu-btn" id="btn-invasion" data-i18n="btn_invasion">Invasion</button>
+    <button class="menu-btn" id="btn-network" data-i18n="btn_network">Network Game</button>
+    <button class="menu-btn" id="btn-basedefense" data-i18n="btn_basedefense">Base Defense</button>
+    </details>
+    <button class="menu-btn" id="btn-controls" data-i18n="btn_controls">Controls</button>
+    <button class="menu-btn" id="show-awards" data-i18n="btn_achievements">🏆 Achievements</button>
+    <button class="menu-btn" id="btn-credits" data-i18n="btn_credits" type="button">Credits and licenses</button>
+    <button class="menu-btn" id="btn-settings-main" data-i18n="btn_settings">Settings</button>
+</div>
+
+
+<!-- Пауза -->
+
+<div id="pause-menu" class="menu-overlay menu-hidden">
+    <div class="menu-title" data-i18n="pause_title">ПАУЗА</div>
+    <button class="menu-btn" id="btn-camera-view" type="button">Вид: 3-е лицо · V</button>
+    <button class="menu-btn" id="btn-resume" data-i18n="btn_resume">Продолжить</button>
+    <button class="menu-btn" id="btn-settings-pause" data-i18n="btn_settings">Настройки</button>
+    <div id="training-actions" hidden>
+        <button class="menu-btn" id="training-skip" type="button"></button>
+        <button class="menu-btn" id="training-again" type="button"></button>
+        <button class="menu-btn" id="training-advanced" type="button"></button>
+    </div>
+    <button class="menu-btn" id="btn-quit" data-i18n="btn_quit">Главное меню</button>
+</div>
+
+<!-- Настройки -->
+<div id="settings-screen" class="menu-overlay menu-hidden">
+    <div class="menu-title" data-i18n="settings_title">НАСТРОЙКИ</div>
+
+    <!-- Язык, сложность и спец-режим доступны только из главного меню:
+         эти параметры влияют на предстоящую игру, а не на уже идущую партию. -->
+    <label class="touch-panel-setting">
+        <span data-i18n="panel_title">Панель кнопок</span>
+        <select id="panel-mode">
+            <option value="auto" data-i18n="panel_auto">Автоматически</option>
+            <option value="on" data-i18n="panel_on">Показывать</option>
+            <option value="off" data-i18n="panel_off">Скрывать</option>
+        </select>
+    </label>
+    <button id="edit-touch" class="menu-btn" data-i18n="layout_edit">Настроить кнопки</button>
+    <div id="settings-gameplay-section">
+        <label for="ghost-source" class="diff-label" data-i18n="ghost_title">Призрак забега</label>
+        <div class="diff-row">
+            <select id="ghost-source" class="diff-btn">
+                <option value="own" data-i18n="ghost_own">Мой рекорд</option>
+                <option value="friend" data-i18n="ghost_friend">Друг</option>
+                <option value="off" data-i18n="ghost_off">Скрыть</option>
+            </select>
+            <button id="ghost-export" class="diff-btn" data-i18n="ghost_export">Скачать рекорды</button>
+            <button id="ghost-import" class="diff-btn" data-i18n="ghost_import">Загрузить рекорды друга</button>
+        </div>
+        <input hidden type="file" id="ghost-file" accept=".json,application/json">
+        <div id="ghost-status" role="status"></div>
+        <div class="diff-label" data-i18n="lang_label">Язык</div>
+        <div class="diff-row">
+            <button class="diff-btn" id="lang-ru" data-lang="ru">RU</button>
+            <button class="diff-btn active" id="lang-en" data-lang="en">EN</button>
+        </div>
+        <div class="diff-label" data-i18n="diff_label">Сложность</div>
+        <div class="diff-row">
+            <button class="diff-btn" id="diff-easy" data-difficulty="easy" data-i18n="diff_easy">Лёгкий</button>
+            <button class="diff-btn active" id="diff-medium" data-difficulty="medium" data-i18n="diff_medium">Средний</button>
+            <button class="diff-btn" id="diff-hard" data-difficulty="hard" data-i18n="diff_hard">Сложный</button>
+        </div>
+        <div class="diff-label" data-i18n="headshot_mode_label">Спец-режим</div>
+        <div class="diff-row">
+            <button class="diff-btn" id="headshot-mode-toggle" style="width:220px;" data-i18n="headshot_mode_btn">🎯 Только хэдшоты</button>
+        </div>
+        <div id="headshot-mode-hint" style="display:none; font-size:11px; color:#ffcc00; max-width:280px; text-align:center; margin:2px 0 20px;" data-i18n="headshot_mode_hint">Хардкор: только пистолет, боссы не спавнятся, засчитываются только хэдшоты</div>
+    </div>
+
+    <div class="settings-panel">
+        <label class="setting-row" for="music-volume">
+            <span class="setting-label" data-i18n="music_volume_label">Громкость музыки</span>
+            <span class="setting-control">
+                <input id="music-volume" type="range" min="0" max="100" step="1" value="50">
+                <output id="music-volume-value" for="music-volume">50%</output>
+            </span>
+        </label>
+        <div class="setting-row">
+            <span class="setting-label" data-i18n="sound_effects_label">Звуковые эффекты</span>
+            <button id="sound-effects-toggle" class="toggle-btn" type="button" aria-pressed="true">ВКЛ</button>
+        </div>
+    </div>
+    <section class="settings-panel" id="crosshair-settings" aria-labelledby="crosshair-settings-title">
+        <h2 id="crosshair-settings-title" data-i18n="crosshair_title">Прицел</h2>
+        <div class="crosshair-preview" aria-hidden="true"><div class="crosshair-mark" id="crosshair-preview"></div></div>
+        <label class="setting-row" for="crosshair-shape">
+            <span class="setting-label" data-i18n="crosshair_shape">Форма</span>
+            <select id="crosshair-shape" class="diff-btn">
+                <option value="cross" data-i18n="crosshair_cross">Крест</option>
+                <option value="dot" data-i18n="crosshair_dot">Точка</option>
+                <option value="circle" data-i18n="crosshair_circle">Кольцо</option>
+            </select>
+        </label>
+        <label class="setting-row" for="crosshair-color">
+            <span class="setting-label" data-i18n="crosshair_color">Цвет</span>
+            <input id="crosshair-color" type="color" value="#00ff00">
+        </label>
+        <label class="setting-row" for="crosshair-size">
+            <span class="setting-label" data-i18n="crosshair_size">Размер</span>
+            <span class="setting-control">
+                <input id="crosshair-size" type="range" min="6" max="40" step="1" value="14">
+                <output id="crosshair-size-value" for="crosshair-size">14</output>
+            </span>
+        </label>
+        <button id="crosshair-reset" class="diff-btn" type="button" data-i18n="crosshair_reset">Сбросить прицел</button>
+    </section>
+    <button class="menu-btn" id="btn-settings-back" data-i18n="btn_back">Назад</button>
+</div>
+
+<!-- Экран управления -->
+<div id="controls-screen">
+    <div style="font-size:28px;margin-bottom:20px;" data-i18n="controls_title">УПРАВЛЕНИЕ</div>
+    <p class="touch-help" data-i18n="touch_help"></p>
+    <div id="touch-legend"></div>
+    <div class="keyboard-help" style="display:flex;gap:40px;text-align:left;">
+        <div>
+            <b data-i18n="controls_p1_title">Игрок 1 (WASD + мышь)</b><br>
+            <span data-i18n="controls_p1_body">
+            WASD – движение<br>
+            Shift – бег<br>
+            Мышь – обзор<br>
+            ЛКМ – стрельба<br>
+            ПКМ (удерживать) – оптика снайперской винтовки<br>
+            R – перезарядка<br>
+            G – граната<br>
+            X – авиаудар<br>
+            1–7 – оружие<br>
+            E – подобрать<br>
+            Пробел – прыжок<br>
+            Ctrl – присед<br>
+            Esc – пауза
+            </span>
+        </div>
+
+    </div>
+    <button class="menu-btn" id="btn-controls-back" data-i18n="btn_back">Назад</button>
+</div>
+
+<!-- Экран сетевой игры -->
+<div id="network-screen" class="menu-overlay menu-hidden">
+    <div class="menu-title" data-i18n="network_title">СЕТЕВАЯ ИГРА</div>
+    <select id="net-lan" aria-label="Режим подключения" class="diff-btn">
+        <option value="server" data-i18n="net_server">Через сервер</option>
+        <option value="lan" data-i18n="net_lan">По Wi-Fi без интернета</option>
+        <option value="peer">PeerJS</option>
+    </select>
+    <label for="net-match-mode" data-i18n="net_match_mode">Режим комнаты</label>
+    <select id="net-match-mode" class="diff-btn">
+        <option value="duel" data-i18n="net_mode_duel">Дуэль (1×1)</option>
+        <option value="defense" data-i18n="net_mode_defense">Вдвоём · Защита базы</option>
+        <option value="campaign" data-i18n="net_mode_campaign">Вдвоём · Кампания</option>
+        <option value="waves" data-i18n="net_mode_waves">Вдвоём · Бесконечные волны</option>
+    </select>
+    <label id="net-round-settings">
+        <span data-i18n="net_rounds">Раундов</span>
+        <select id="net-round-preset" class="diff-btn" aria-labelledby="net-round-settings">
+            <option value="3">3</option>
+            <option value="5">5</option>
+            <option value="7">7</option>
+            <option value="custom" data-i18n="net_round_custom">Своё число</option>
+        </select>
+        <input id="net-round-count" class="diff-btn" type="number" min="1" max="99" step="1" value="9" aria-labelledby="net-round-settings" hidden>
+    </label>
+    <button id="net-choose-map" class="diff-btn" type="button"></button>
+    <p id="net-mode-hint" style="margin:4px 12px 8px; max-width:420px; text-align:center; font-size:12px; color:#bbb;"></p>
+    <div role="status" id="network-status" style="margin-bottom:14px; min-height:20px; font-size:14px; text-align:center; max-width:400px;"></div>
+    <button class="menu-btn" id="btn-net-host" data-i18n="btn_net_host">Создать комнату</button>
+    <div id="net-host-info" style="display:none; margin:6px 0 14px; text-align:center;">
+        <div style="font-size:12px; color:#aaa;" data-i18n="net_room_code_label">Код комнаты (отправь другу):</div>
+        <input id="net-room-code" readonly aria-label="Room code" style="width:min(310px,80vw); margin:8px; padding:8px; color:#ffcc00; background:#111;">
+        <div style="font-size:11px; color:#888;" data-i18n="net_waiting">Ждём второго игрока…</div>
+    </div>
+    <div style="display:flex; gap:8px; margin-top:6px; align-items:center;">
+        <input id="net-join-input" placeholder="Код комнаты друга" style="padding:10px; font-size:16px; width:220px; background:#111; color:#0f0; border:1px solid #0f0; border-radius:4px; font-family:'Courier New',monospace;">
+        <button class="menu-btn" id="btn-net-join" style="width:auto; margin:0;" data-i18n="btn_net_join">Подключиться</button>
+    </div>
+    <button class="menu-btn" id="btn-network-back" data-i18n="btn_back">Назад</button>
+</div>
+
+<!-- Экран выбора карты -->
+<div id="map-select-screen" class="menu-overlay menu-hidden">
+    <div class="menu-title" data-i18n="map_select_title">ВЫБОР КАРТЫ</div>
+    <div class="map-grid">
+        <button class="map-btn" data-map="forest"><img class="map-thumb" src="map-previews/forest.png" alt="">
+            <span data-i18n="map_forest">Лес</span>
+        </button>
+        <button class="map-btn" data-map="shifting_maze"><img class="map-thumb" src="map-previews/shifting_maze.png" alt="">
+            <span data-i18n="map_shifting_maze">Живой лабиринт</span>
+        </button>
+        <button class="map-btn" data-map="ruins"><img class="map-thumb" src="map-previews/ruins.png" alt="">
+            <span data-i18n="map_ruins">Руины</span>
+        </button>
+        <button class="map-btn" data-map="castle"><img class="map-thumb" src="map-previews/castle.png" alt="">
+            <span data-i18n="map_castle">Замок</span>
+        </button>
+        <button class="map-btn" data-map="city"><img class="map-thumb" src="map-previews/city.png" alt="">
+            <span data-i18n="map_city">Город</span>
+        </button>
+        <button class="map-btn" data-map="roofs"><img class="map-thumb" src="map-previews/roofs.png" alt="">
+            <span data-i18n="map_roofs">Крыши города</span>
+        </button>
+        <button class="map-btn" data-map="powerplant"><img class="map-thumb" src="map-previews/powerplant.png" alt="">
+            <span data-i18n="map_powerplant">Электростанция</span>
+        </button>
+        <button class="map-btn" data-map="factory"><img class="map-thumb" src="map-previews/factory.png" alt="">
+            <span data-i18n="map_factory">Завод</span>
+        </button>
+        <button class="map-btn" data-map="canyon"><img class="map-thumb" src="map-previews/canyon.png" alt="">
+            <span data-i18n="map_canyon">Каньон</span>
+        </button>
+        <button class="map-btn" data-map="arctic"><img class="map-thumb" src="map-previews/arctic.png" alt="">
+            <span data-i18n="map_arctic">Арктическая база</span>
+        </button>
+        <button class="map-btn" data-map="relay"><img class="map-thumb" src="map-previews/relay.png" alt=""><span data-i18n="map_relay">Подземный узел связи</span></button>
+        <button class="map-btn" data-map="crossing"><img class="map-thumb" src="map-previews/crossing.png" alt=""><span data-i18n="map_crossing">Переправа</span></button>
+        <button class="map-btn" data-map="greenhouse"><img class="map-thumb" src="map-previews/greenhouse.png" alt=""><span data-i18n="map_greenhouse">Изумрудная оранжерея</span></button>
+        <button class="map-btn" data-map="aurora_9"><img class="map-thumb" src="map-previews/aurora_9.png" alt=""><span data-i18n="map_aurora_9">Орбитальный док «Аврора-9»</span></button>
+        <button class="map-btn" data-map="sky_islands"><img class="map-thumb" src="map-previews/sky_islands.png" alt=""><span data-i18n="map_sky_islands">Небесные острова</span></button>
+        <button class="map-btn" data-map="sky_hazard_deck"><img class="map-thumb" src="map-previews/sky_hazard_deck.png" alt=""><span data-i18n="map_sky_hazard_deck">Техническая палуба</span></button>
+        <button class="map-btn" data-map="skyscraper"><img class="map-thumb" src="map-previews/skyscraper.png" alt=""><span data-i18n="map_skyscraper">Небоскрёб</span></button>
+        <button class="map-btn" data-map="reactor_core"><img class="map-thumb" src="map-previews/reactor_core.png" alt=""><span data-i18n="map_reactor_core">Ядро</span></button>
+        <button class="map-btn" data-map="dark_bay"><img class="map-thumb" src="map-previews/dark_bay.png" alt=""><span data-i18n="map_dark_bay">Тёмный отсек</span></button>
+        <button class="map-btn" data-map="harbor"><img class="map-thumb" src="map-previews/harbor.png" alt="">
+            <span data-i18n="map_harbor">Портовый терминал</span>
+        </button>
+    </div>
+    <button class="menu-btn" id="btn-map-back" data-i18n="btn_back">Назад</button>
+</div>
+
+<script src="vendor/peerjs.min.js"></script>
+<audio id="bg-music" src="Muzic.mp3" loop preload="auto"></audio>
+<audio id="backstage-music" src="music/backstage-ambient.ogg" loop preload="auto"></audio>
+<audio id="doppelganger-music" src="music/doppelganger-battle.ogg" loop preload="auto"></audio>
+<audio id="menu-music" src="menu-music.mp3" loop preload="auto"></audio>
+
+<script src="vendor/three/three.min.js"></script>
+<script>
+(function () {
+    const splash = document.getElementById('splash-screen');
+    const fill = document.getElementById('splash-loadbar-fill');
+    const percentEl = document.getElementById('splash-percent');
+    const logEl = document.getElementById('splash-log');
+    const promptEl = document.getElementById('splash-prompt');
+    const titleEl = document.getElementById('splash-title');
+    const subtitleEl = document.getElementById('splash-subtitle');
+
+    const splashTranslations = {
+        ru: {
+            title: 'АРЕНА',
+            subtitle: 'Тактический боевой симулятор',
+            loading: 'ЗАГРУЗКА...',
+            ready: 'ГОТОВО',
+            prompt: '[ НАЖМИТЕ ЛЮБУЮ КЛАВИШУ ]',
+            bootLines: [
+                '> Инициализация оружейных систем...',
+                '> Загрузка карты ARENA_01...',
+                '> Калибровка прицела...',
+                '> Синхронизация ИИ противников...',
+                '> Проверка сетевых протоколов...',
+                '> Готово. Добро пожаловать, боец.'
+            ]
+        },
+        en: {
+            title: 'ARENA',
+            subtitle: 'Tactical Combat Simulation',
+            loading: 'LOADING...',
+            ready: 'READY',
+            prompt: '[ PRESS ANY KEY ]',
+            bootLines: [
+                '> Initializing weapon systems...',
+                '> Loading map ARENA_01...',
+                '> Calibrating sights...',
+                '> Synchronizing enemy AI...',
+                '> Checking network protocols...',
+                '> Ready. Welcome, soldier.'
+            ]
+        }
+    };
+    let splashText = splashTranslations.en;
+    let bootLines = splashText.bootLines;
+
+    let progress = 0;
+    let lineIndex = 0;
+    let ready = false;
+
+    window.setSplashLanguage = function (lang) {
+        splashText = splashTranslations[lang] || splashTranslations.en;
+        bootLines = splashText.bootLines;
+        titleEl.textContent = splashText.title;
+        titleEl.dataset.text = splashText.title;
+        subtitleEl.textContent = splashText.subtitle;
+        percentEl.textContent = ready ? splashText.ready : splashText.loading + ' ' + Math.floor(progress) + '%';
+        promptEl.textContent = matchMedia('(pointer: coarse)').matches
+            ? (lang === 'ru' ? '[ КОСНИТЕСЬ ЭКРАНА ]' : '[ TAP TO START ]') : splashText.prompt;
+        logEl.textContent = '';
+        lineIndex = Math.min(bootLines.length - 1, Math.floor((progress / 100) * bootLines.length));
+        if (progress > 0) addLine(bootLines[lineIndex]);
+    };
+    window.setSplashLanguage('en');
+
+    // Требование модерации Яндекс Игр: автоопределение языка через SDK должно
+    // происходить на старте, а не в процессе игры (см. requirements/2/14).
+    // Синтетический прогресс-бар сплэша не привязан к реальной загрузке и может
+    // дойти до 100% раньше, чем успеет отработать YaGames.init() + весь game.js
+    // (236 КБ). Поэтому подписываемся на window.yandexSdkPromise прямо здесь —
+    // это не ждёт загрузки game.js и переключает язык сплэша сразу, как только
+    // SDK реально ответит, а не когда до него доберётся остальной код игры.
+    const russianFallbackLanguages = ['az', 'be', 'hy', 'ka', 'kk', 'ky', 'ru', 'tg', 'tt', 'uk', 'uz'];
+    (window.yandexSdkPromise || Promise.resolve(null)).then((sdk) => {
+        const platformLanguage = String(sdk?.environment?.i18n?.lang || '').toLowerCase();
+        const resolvedLang = splashTranslations[platformLanguage]
+            ? platformLanguage
+            : (russianFallbackLanguages.includes(platformLanguage) ? 'ru' : 'en');
+        window.setSplashLanguage(resolvedLang);
+    }).catch(() => { /* SDK недоступен (локальный запуск) — остаёмся на языке по умолчанию */ });
+
+    function addLine(text) {
+        const div = document.createElement('div');
+        logEl.appendChild(div);
+        let i = 0;
+        const type = setInterval(() => {
+            div.textContent = text.slice(0, i + 1);
+            i++;
+            if (i >= text.length) clearInterval(type);
+        }, 14);
+        // ограничиваем видимый лог тремя строками
+        while (logEl.children.length > 3) logEl.removeChild(logEl.firstChild);
+    }
+
+    const progressTimer = setInterval(() => {
+        progress += Math.random() * 9 + 4;
+        if (progress >= 100) progress = 100;
+        fill.style.width = progress + '%';
+        percentEl.textContent = splashText.loading + ' ' + Math.floor(progress) + '%';
+
+        const targetLine = Math.min(bootLines.length - 1, Math.floor((progress / 100) * bootLines.length));
+        if (targetLine > lineIndex || (targetLine === 0 && lineIndex === 0 && logEl.children.length === 0)) {
+            lineIndex = targetLine;
+            addLine(bootLines[lineIndex]);
+        }
+
+        if (progress >= 100 && !ready) {
+            ready = true;
+            clearInterval(progressTimer);
+            percentEl.textContent = splashText.ready;
+            if (lineIndex < bootLines.length - 1) addLine(bootLines[bootLines.length - 1]);
+            setTimeout(() => {
+                promptEl.classList.add('show');
+                splash.dataset.ready = 'true';
+                document.dispatchEvent(new Event('game-splash-ready'));
+            }, 250);
+        }
+    }, 160);
+
+    function dismissSplash() {
+        if (!ready) return; // не даём проскочить загрузку раньше времени
+        splash.classList.add('splash-hide');
+        setTimeout(() => {
+            splash.style.display = 'none';
+            splash.dataset.dismissed = 'true';
+            document.dispatchEvent(new Event('game-splash-hidden'));
+        }, 600);
+        splash.removeEventListener('click', dismissSplash);
+        document.removeEventListener('keydown', dismissSplash);
+    }
+
+    splash.addEventListener('click', dismissSplash);
+    document.addEventListener('keydown', dismissSplash);
+})();
+</script>
+<dialog id="awards-dialog" style="background:#15202c;color:#edf6ff;border:1px solid #53677d;border-radius:12px;width:min(34rem,85vw)"><h2 id="award-title">Achievements</h2><div id="award-list" style="max-height:58vh;overflow:auto;text-align:left"></div><button class="menu-btn" id="close-awards" data-i18n="btn_back">Back</button></dialog>
+<div role="status" hidden id="award-toast" style="position:fixed;top:15%;left:50%;transform:translateX(-50%);background:#192839;color:white;padding:.7rem 1rem;z-index:9999;pointer-events:none"></div>
+<script src="achievements.js"></script>
+<script src="indoor-arenas.js?v=facility-layers"></script>
+<script src="lower-rooms.js?v=traversal"></script>
+<script src="forest.js?v=bright-grass-2"></script>
+<script src="shifting-maze.js"></script>
+<script src="powerplant.js"></script>
+<script src="terrain-sites.js"></script>
+<script src="roofs.js"></script>
+<script src="factory.js"></script>
+<script src="city.js?v=facades-5"></script>
+<script src="castle.js"></script>
+<script src="ruins.js"></script>
+<script src="skyscraper.js"></script>
+<script src="equipment-models.js?v=4"></script>
+<script src="mimic-models.js"></script>
+<script src="kamikaze-model.js?v=2"></script>
+<script src="special-enemy-models.js?v=5"></script>
+<script src="backstage.js?v=rare-entry"></script>
+<div id="touch-controls" hidden>
+    <div id="touch-look"></div>
+    <div id="touch-stick" data-input="stick" data-i18n-aria="layout_move"><span></span></div>
+    <button type="button" class="pad-button touch-pause" data-input="Escape" data-i18n-aria="pause_title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14 M16 5v14"/></svg></button>
+    <button type="button" class="pad-button touch-guide" data-input="KeyH" data-i18n-aria="touch_guide" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg></button>
+    <button type="button" class="pad-button " data-input="weapon" data-i18n-aria="touch_weapon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l1 3h-9l-2 3H8l-1 5H3l2-8H3z"/></svg></button>
+    <button type="button" class="pad-button " data-input="KeyR" data-i18n-aria="touch_KeyR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7 M20 4v6h-6"/></svg></button>
+    <button type="button" class="pad-button " data-input="KeyG" data-i18n-aria="touch_KeyG"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8V5h6v3 M15 5h3l3 5 M12 8c-5 0-7 4-7 8 0 4 3 6 7 6s7-2 7-6c0-4-2-8-7-8z M7 14h10 M12 10v10"/></svg></button>
+    <button type="button" class="pad-button " data-input="scope" data-i18n-aria="touch_scope"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4a8 8 0 1 0 .01 0 M12 1v6 M12 17v6 M1 12h6 M17 12h6 M12 12h.01"/></svg></button>
+    <button type="button" class="pad-button " data-input="KeyE" data-i18n-aria="touch_KeyE"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6q0 7-6 7h-2q-3 0-5-3l-4-6q-1-3 2-2l3 3z"/></svg></button>
+    <button type="button" class="pad-button " data-input="KeyX" data-i18n-aria="touch_KeyX"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2q2 0 2 7l7 5v2l-7-2v4l2 2v1l-4-1-4 1v-1l2-2v-4l-7 2v-2l7-5q0-7 2-7z"/></svg></button>
+    <button type="button" class="pad-button " data-input="Space" data-i18n-aria="touch_Space"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17V4 M5 11l7-7 7 7 M4 20h16"/></svg></button>
+    <button type="button" class="pad-button " data-input="fire" data-i18n-aria="touch_fire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2q2 6-1 9 4-1 5-5 5 6 3 11-2 5-8 5-7 0-8-6-1-4 4-9 0 4 2 5 3-4 3-10z"/></svg></button>
+</div>
+<section id="layout-tools" hidden aria-labelledby="layout-instruction">
+    <strong id="layout-instruction" data-i18n="layout_hint">Перетащи кнопку на удобное место</strong>
+    <div class="layout-options">
+        <select id="layout-choice" data-i18n-aria="layout_control"></select>
+        <label><span data-i18n="layout_size">Размер</span><input id="layout-size" type="range" min="0" max="100" step="1"></label>
+        <label><span data-i18n="layout_opacity">Видимость</span><input id="layout-opacity" type="range" min="30" max="100" step="5"></label>
+    </div>
+    <div class="layout-commands">
+        <button id="layout-reset" data-i18n="layout_reset">Сбросить</button>
+        <button id="layout-cancel" data-i18n="layout_cancel">Отмена</button>
+        <button id="layout-save" data-i18n="layout_save">Сохранить</button>
+    </div>
+</section>
+<dialog id="credits-dialog" aria-labelledby="credits-title">
+<h2 id="credits-title" data-i18n="btn_credits">Авторы и лицензии</h2>
+<pre id="credits-content">GameWeapons — credits for third-party assets
+============================================
+
+Most of the weapon library is CC0 1.0 (Kenney &quot;Blaster Kit&quot;, Quaternius
+&quot;Ultimate Gun Pack&quot;) and does not require attribution.
+
+The following weapon models are licensed under Creative Commons Attribution
+3.0 (CC-BY 3.0). They MUST be credited if they appear in the game, a demo,
+or promotional materials:
+
+- &quot;Gun Turret Minigun&quot; by Thardoc nolastname
+  CC-BY 3.0 — <a href="https://poly.pizza/m/0Ni0ewkNhgU" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/0Ni0ewkNhgU</a>
+- &quot;Gatelng Gun Turret&quot; by Zsky
+  CC-BY 3.0 — <a href="https://poly.pizza/m/T8ofhRSenf" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/T8ofhRSenf</a>
+- &quot;MK14&quot; by austincford
+  CC-BY 3.0 — <a href="https://poly.pizza/m/lNGPW2NGPZ" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/lNGPW2NGPZ</a>
+- &quot;Coil Gun&quot; by Vas Pupin
+  CC-BY 3.0 — <a href="https://poly.pizza/m/6uFWxPXtwYO" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/6uFWxPXtwYO</a>
+- &quot;Capacitor Rifle&quot; by Jordan Hang
+  CC-BY 3.0 — <a href="https://poly.pizza/m/4sl07qCR4MB" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/4sl07qCR4MB</a>
+- &quot;Power Gun&quot; by Dheeraj Dolce
+  CC-BY 3.0 — <a href="https://poly.pizza/m/fb2NYdqe9zm" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/fb2NYdqe9zm</a>
+- &quot;E-Gun 001&quot; by Chris Ross
+  CC-BY 3.0 — <a href="https://poly.pizza/m/e2zZf4xZTcl" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/e2zZf4xZTcl</a>
+- &quot;MDR&quot; by austincford
+  CC-BY 3.0 — <a href="https://poly.pizza/m/DdK4yHu7fi" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/DdK4yHu7fi</a>
+- &quot;Low-Poly Sci-fi Rifle&quot; by Qubzy
+  CC-BY 3.0 — <a href="https://poly.pizza/m/3g73pu0aHv" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/3g73pu0aHv</a>
+- &quot;RPG Launcher&quot; by austincford
+  CC-BY 3.0 — <a href="https://poly.pizza/m/2qqg9SbrsZ" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/2qqg9SbrsZ</a>
+- &quot;TF2 flamethrower&quot; by mario tofani
+  CC-BY 3.0 — <a href="https://poly.pizza/m/djC1ShUqIXf" target="_blank" rel="noopener noreferrer">https://poly.pizza/m/djC1ShUqIXf</a>
+
+License text: <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener noreferrer">https://creativecommons.org/licenses/by/3.0/</a>
+
+Changes: these models were converted to FBX, scaled to a uniform length and
+re-oriented for the library. The standalone &quot;Minigun_Gatling&quot; is based on
+&quot;Gatelng Gun Turret&quot; by Zsky, with the base and stand removed.
+
+Enemy models, the supply-crate and medkit props, and all their textures were
+made for this project and are released as CC0 1.0 — no attribution required.
+
+
+Short version for an in-game credits screen
+-------------------------------------------
+
+Weapon models: &quot;Gun Turret Minigun&quot; by Thardoc nolastname, &quot;Gatelng Gun Turret&quot;
+by Zsky, &quot;MK14&quot;, &quot;MDR&quot; and &quot;RPG Launcher&quot; by austincford, &quot;Coil Gun&quot; by
+Vas Pupin, &quot;Capacitor Rifle&quot; by Jordan Hang, &quot;Power Gun&quot; by Dheeraj Dolce,
+&quot;E-Gun 001&quot; by Chris Ross, &quot;Low-Poly Sci-fi Rifle&quot; by Qubzy, &quot;TF2 flamethrower&quot;
+by mario tofani — CC-BY 3.0, via Poly Pizza. Other weapon models by Kenney and
+Quaternius (CC0 1.0).
+</pre>
+<form method="dialog"><button class="menu-btn" data-i18n="btn_back">Назад</button></form>
+</dialog>
+<script src="player-model.js?v=1"></script>
+<script src="player-animation-data.js?v=traversal"></script>
+<script src="player-animation.js?v=traversal"></script>
+<script src="campaign-story.js?v=dialogue-pacing-1"></script>
+<script>
+// Local files cannot be fetched as WebGL textures in browsers. Load embedded PNGs instead.
+if (location.protocol === 'file:') document.write('<script src="surface-texture-data.js?v=all-maps-4"><\/script>');
+</script>
+<script src="surface-textures.js?v=facades-5"></script>
+<script src="game.js?v=facades-5"></script>
+<script src="touch.js?v=panel2"></script>
+</body>
+</html>

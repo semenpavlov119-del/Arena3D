@@ -1,0 +1,52 @@
+GameWeapons — credits for third-party assets
+============================================
+
+Most of the weapon library is CC0 1.0 (Kenney "Blaster Kit", Quaternius
+"Ultimate Gun Pack") and does not require attribution.
+
+The following weapon models are licensed under Creative Commons Attribution
+3.0 (CC-BY 3.0). They MUST be credited if they appear in the game, a demo,
+or promotional materials:
+
+- "Gun Turret Minigun" by Thardoc nolastname
+  CC-BY 3.0 — https://poly.pizza/m/0Ni0ewkNhgU
+- "Gatelng Gun Turret" by Zsky
+  CC-BY 3.0 — https://poly.pizza/m/T8ofhRSenf
+- "MK14" by austincford
+  CC-BY 3.0 — https://poly.pizza/m/lNGPW2NGPZ
+- "Coil Gun" by Vas Pupin
+  CC-BY 3.0 — https://poly.pizza/m/6uFWxPXtwYO
+- "Capacitor Rifle" by Jordan Hang
+  CC-BY 3.0 — https://poly.pizza/m/4sl07qCR4MB
+- "Power Gun" by Dheeraj Dolce
+  CC-BY 3.0 — https://poly.pizza/m/fb2NYdqe9zm
+- "E-Gun 001" by Chris Ross
+  CC-BY 3.0 — https://poly.pizza/m/e2zZf4xZTcl
+- "MDR" by austincford
+  CC-BY 3.0 — https://poly.pizza/m/DdK4yHu7fi
+- "Low-Poly Sci-fi Rifle" by Qubzy
+  CC-BY 3.0 — https://poly.pizza/m/3g73pu0aHv
+- "RPG Launcher" by austincford
+  CC-BY 3.0 — https://poly.pizza/m/2qqg9SbrsZ
+- "TF2 flamethrower" by mario tofani
+  CC-BY 3.0 — https://poly.pizza/m/djC1ShUqIXf
+
+License text: https://creativecommons.org/licenses/by/3.0/
+
+Changes: these models were converted to FBX, scaled to a uniform length and
+re-oriented for the library. The standalone "Minigun_Gatling" is based on
+"Gatelng Gun Turret" by Zsky, with the base and stand removed.
+
+Enemy models, the supply-crate and medkit props, and all their textures were
+made for this project and are released as CC0 1.0 — no attribution required.
+
+
+Short version for an in-game credits screen
+-------------------------------------------
+
+Weapon models: "Gun Turret Minigun" by Thardoc nolastname, "Gatelng Gun Turret"
+by Zsky, "MK14", "MDR" and "RPG Launcher" by austincford, "Coil Gun" by
+Vas Pupin, "Capacitor Rifle" by Jordan Hang, "Power Gun" by Dheeraj Dolce,
+"E-Gun 001" by Chris Ross, "Low-Poly Sci-fi Rifle" by Qubzy, "TF2 flamethrower"
+by mario tofani — CC-BY 3.0, via Poly Pizza. Other weapon models by Kenney and
+Quaternius (CC0 1.0).

@@ -1,0 +1,41 @@
+{
+  "Scout_Player": {
+    "meshes": 44,
+    "rigs": 1,
+    "actions": [
+      "Scout_Rig|Scout_Rig|Aim",
+      "Scout_Rig|Scout_Rig|Idle",
+      "Scout_Rig|Scout_Rig|Jump",
+      "Scout_Rig|Scout_Rig|Reload",
+      "Scout_Rig|Scout_Rig|Run",
+      "Scout_Rig|Scout_Rig|Walk"
+    ],
+    "triangles": 1820,
+    "bones": [
+      30
+    ]
+  },
+  "Scout_FirstPersonArms": {
+    "meshes": 20,
+    "rigs": 1,
+    "actions": [
+      "Scout_Rig|Scout_Rig|Aim",
+      "Scout_Rig|Scout_Rig|Idle",
+      "Scout_Rig|Scout_Rig|Jump",
+      "Scout_Rig|Scout_Rig|Reload",
+      "Scout_Rig|Scout_Rig|Run",
+      "Scout_Rig|Scout_Rig|Walk"
+    ],
+    "triangles": 624,
+    "bones": [
+      30
+    ]
+  },
+  "Scout_Rifle": {
+    "meshes": 1,
+    "rigs": 0,
+    "actions": [],
+    "triangles": 264,
+    "bones": []
+  }
+}

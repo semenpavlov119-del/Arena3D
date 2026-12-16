@@ -1,0 +1,125 @@
+"""Browser integration tests. State setup is deliberate; this is not a manual playthrough."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path=r'C:\Program Files\Google\Chrome\Application\chrome.exe', headless=True,
+        args=['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'])
+    page=browser.new_page(viewport={'width':1100,'height':750})
+    errors=[]
+    page.on('pageerror',lambda e: errors.append(str(e)))
+    page.goto('http://localhost:8080/',wait_until='domcontentloaded')
+    page.wait_for_function("typeof operationCopy !== 'undefined' && !document.getElementById('main-menu').classList.contains('menu-hidden')")
+    page.evaluate("document.getElementById('splash-screen').remove(); captureGamePointer=()=>{}")
+    def run(script): return page.evaluate(script)
+    run('startCampaign(0,false,null,true)')
+    page.wait_for_function('operation && enemies.length > 0')
+    assert run("enemyCountEl.textContent === String(enemies.length)")
+    assert run("!getEl('mission-objective').hidden")
+    run("player1.mag=2; player1.reload(); togglePause()")
+    before=run('({elapsed:operation.elapsed, reload:player1.reloadElapsed, count:enemies.length, health:player1.health})')
+    page.wait_for_timeout(2200)
+    assert before==run('({elapsed:operation.elapsed, reload:player1.reloadElapsed, count:enemies.length, health:player1.health})')
+    run("openSettings('pause'); closeSettings()")
+    assert run("gameState==='paused' && !pauseMenu.classList.contains('menu-hidden')")
+    run('togglePause()')
+    # Accelerate by supplying cleared encounter state, not by claiming combat completion.
+    run("operation.queue=[]; [...enemies].forEach(e=>killEnemy(e)); tickSession(.01)")
+    assert run("!!operation.afterChoice && gameState==='paused'")
+    for choice,stage in [(0,'generator'),(1,'relay'),(2,'evac')]:
+        run("getEl('operation-choice').querySelector('button').click()")
+        assert run(f"operation.stage==='{stage}'")
+        if stage=='generator':
+            run("player1.camera.position.copy(operation.generator.position); useMissionDevice()")
+            assert run("operation.stage==='route' && operation.lights.every(l=>l.intensity>0)")
+            run("player1.camera.position.set(9,player1.height,-1); tickSession(.01)")
+            assert run("operation.routeChosen==='boulevard' && operation.queue.includes('sniper')")
+            run("operation.queue=[]; [...enemies].forEach(e=>killEnemy(e)); tickSession(.01)")
+        elif stage=='relay':
+            run("player1.camera.position.copy(operation.transmitter.position); useMissionDevice()")
+            assert run("operation.stage==='hold'")
+            run("operation.queue=[]; [...enemies].forEach(e=>killEnemy(e)); operation.hold=75; operation.wave=3; tickSession(.01)")
+    assert run('operation.perks.size===3 && operation.choices===3')
+    run("operation.queue=[]; [...enemies].forEach(e=>killEnemy(e)); player1.camera.position.copy(operation.exit.position); tickSession(.01)")
+    assert run("operation.stage==='done' && !getEl('operation-result').hidden && readCampaignProgress().unlocked===1")
+    run('startCampaign(0,false,null,true)')
+    run("operation.queue=[]; [...enemies].forEach(e=>killEnemy(e)); tickSession(.01); getEl('operation-choice').querySelector('button').click(); player1.camera.position.copy(operation.generator.position); useMissionDevice(); player1.camera.position.set(0,-7.3,14); tickSession(.01)")
+    assert run("operation.routeChosen==='tunnel' && operation.queue.includes('kamikaze')")
+    assert run("enemies.length>0 && enemies[0].position.y<0"), 'Tunnel encounter must spawn on the tunnel layer'
+    run("togglePause(); const before=airstrikeMarkers.size; player1.designatorCharges=1; useDesignator(player1)")
+    # Mode resets must clear delayed damaging effects and temporary weapons.
+    run("weapons.push({...powerWeapons[0]}); player1.weaponIndex=8; player1.powerWeaponIndex=8; showMenu()")
+    assert run('weapons.length===8 && airstrikeMarkers.size===0')
+    run('startCampaign(1,false,null,true)')
+    run("missionProtectionUntil=0; player1.damage(99999); restartBtn.click()")
+    assert run("campaignMission===1 && player1.alive && !operation && enemies.length===9")
+    run('showMenu()')
+    for mission in range(11):
+        run(f'startCampaign({mission},false,null,true)')
+        assert run("gameState==='playing' && enemies.length + (operation?.queue.length || 0)>0")
+        run('showMenu()')
+    assert run('!enemies.length && !enemyBullets.length && !sessionObjects.size && !airstrikeMarkers.size')
+    page.reload()
+    page.wait_for_function("typeof operationCopy !== 'undefined' && !document.getElementById('main-menu').classList.contains('menu-hidden')")
+    assert run('readCampaignProgress().current===10 && readCampaignProgress().unlocked===10')
+    run("document.getElementById('splash-screen').remove(); captureGamePointer=()=>{}; btnTutorial.click()")
+    # A key press alone must not finish these training actions.
+    run("keyState1.KeyW=true; tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===0')
+    run("player1.camera.position.copy(trainingRoute.marker.position); tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===1')
+    run("player1.camera.position.set(0,player1.height+1,1); player1.onGround=false; tickTrainingRoute(.1); player1.camera.position.set(0,player1.height,-4); player1.onGround=true; tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===2')
+    run("panelMode.value='on'; updatePanelMode()")
+    before=run('player1.mag')
+    page.locator('[data-input="fire"]').click()
+    assert run('player1.mag') < before, 'Native pointer input must fire through touch controls'
+    run("killEnemy(trainingRoute.target); tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===3')
+    run("player1.mag=1; player1.reload(); tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===3')
+    run("player1.switchWeapon(1); tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===3'), 'Weapon switching must not count as a completed reload'
+    run('player1.mag=1; player1.reload()')
+    run("player1.finishReload(); tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===4')
+    run("player1.camera.position.copy(trainingRoute.marker.position); useMissionDevice(); trainingRoute.flanked=true; killEnemy(trainingRoute.target); tickTrainingRoute(.1)")
+    assert run('trainingRoute.step===6')
+    run("getEl('training-skip').click(); btnTutorial.click()")
+    assert run('trainingRoute.step===0 && enemies.length===0')
+    run('showMenu()')
+    for mode in ["startSolo('city')", "startBaseDefense()", "startInvasion('city')", "startCampaign(10,false,null,true)"]:
+        for _ in range(2):
+            run(mode)
+            assert run("gameState==='playing' && player1.alive")
+            run('showMenu()')
+            assert run('enemies.length===0 && !waveSpawnInterval && !operation && !trainingRoute')
+        print('Mode launch/exit:',mode,flush=True)
+    run("currentLang='ru'; applyLanguage(); startCampaign(0,false,null,true)")
+    page.set_viewport_size({'width':390,'height':844})
+    page.wait_for_timeout(500)
+    page.screenshot(path=str(ROOT/'operation-mobile.png'))
+    assert run("getEl('mission-objective').textContent.includes('Первый свет')")
+    run("currentLang='en'; applyLanguage(); updateMissionHUD()")
+    assert run("getEl('mission-objective').textContent.includes('First Light')")
+    run("togglePause(); const elapsed=operation.elapsed; handleYandexPlatformPause(); handleYandexPlatformResume(); if(gameState!=='paused') throw Error('Platform resumed a user pause'); togglePause(); handleYandexPlatformPause()")
+    assert run("gameState==='paused'")
+    run('handleYandexPlatformResume()')
+    assert run("gameState==='playing'")
+    # A failed mission spawn must be retried, rather than silently shrinking the objective.
+    run("showMenu(); startCampaign(3,false,null,true); setGameState('paused'); clearArenaCombat(); campaignMissions[3].pendingSpawns=[]; const originalSpawn=spawnEnemy; spawnEnemy=()=>false; spawnCampaignEnemy(false); spawnEnemy=originalSpawn")
+    assert run('campaignMissions[3].pendingSpawns.length===1')
+    run('tickMissionSpawns(3)')
+    assert run('campaignMissions[3].pendingSpawns.length===0 && enemies.length>=1 && new Set(enemies).size===enemies.length')
+    # Existing obstacle collision must prevent hits on a target behind the wall.
+    run("showMenu(); btnTutorial.click(); clearArenaCombat(); spawnTrainingTarget(); createLevelWall({x:0,z:-6,width:8,height:4,depth:1}); window.wallTarget=trainingRoute.target; window.wallHealth=wallTarget.userData.health; scene.updateMatrixWorld(true); const start=new THREE.Vector3(0,1.4,0); const ray=new THREE.Raycaster(start,new THREE.Vector3(0,0,-1),0,30); if(!ray.intersectObjects([...getShotObstacles(),...enemies],true).length) throw Error('Missing collision fixture'); processShot(player1,new THREE.Raycaster(start,new THREE.Vector3(0,0,-1),0,30),1)")
+    assert run('wallTarget.userData.health===wallHealth')
+    # Old cloud data retains all prior fields while accepting the new campaign field.
+    run("window.oldProgress=getLocalPlayerProgress(); yandexPlayer={getData:async()=>({arenaProgress:{survivalBestWave:25,headshotModeUnlocked:true,campaign:{current:8,unlocked:10}}}),setData:async()=>{}}")
+    run('loadYandexPlayerProgress()')
+    assert run('getSurvivalBestWave()===25 && isHeadshotModeUnlocked() && readCampaignProgress().unlocked===10')
+    run("yandexPlayer=null; clearTimeout(yandexPlayerSaveTimer)")
+    assert not errors, errors
+    print('PASS: operation transitions, three upgrades, victory, mission retry, persistence, training, modes, RU/EN, pause; no pageerror',flush=True)
+    browser.close()
