@@ -544,6 +544,7 @@
 <div id="pause-menu" class="menu-overlay menu-hidden">
     <div class="menu-title" data-i18n="pause_title">ПАУЗА</div>
     <button class="menu-btn" id="btn-camera-view" type="button">Вид: 3-е лицо · V</button>
+    <button class="menu-btn" id="btn-player-model" type="button">Модель игрока: Exotrooper</button>
     <button class="menu-btn" id="btn-resume" data-i18n="btn_resume">Продолжить</button>
     <button class="menu-btn" id="btn-settings-pause" data-i18n="btn_settings">Настройки</button>
     <div id="training-actions" hidden>
@@ -1006,15 +1007,16 @@ Quaternius (CC0 1.0).
 <form method="dialog"><button class="menu-btn" data-i18n="btn_back">Назад</button></form>
 </dialog>
 <script src="player-model.js?v=1"></script>
+<script src="exotrooper-model.js?v=1"></script>
 <script src="player-animation-data.js?v=traversal"></script>
-<script src="player-animation.js?v=traversal"></script>
-<script src="campaign-story.js?v=dialogue-pacing-1"></script>
+<script src="player-animation.js?v=exotrooper"></script>
+<script src="campaign-story.js?v=dialogue-movement-2"></script>
 <script>
 // Local files cannot be fetched as WebGL textures in browsers. Load embedded PNGs instead.
 if (location.protocol === 'file:') document.write('<script src="surface-texture-data.js?v=all-maps-4"><\/script>');
 </script>
 <script src="surface-textures.js?v=facades-5"></script>
-<script src="game.js?v=facades-5"></script>
+<script src="game.js?v=exotrooper"></script>
 <script src="touch.js?v=panel2"></script>
 </body>
 </html>

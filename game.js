@@ -629,6 +629,7 @@ function applyLanguage() {
     document.title = t('page_title');
     document.documentElement.lang = currentLang;
     window.setSplashLanguage?.(currentLang);
+    updateViewButton();
     document.querySelectorAll('[data-i18n]').forEach(el => {
         const val = t(el.getAttribute('data-i18n'));
         if (typeof val === 'string' && val.indexOf('<') !== -1) el.innerHTML = val;
@@ -3130,6 +3131,7 @@ function renderPlayerView(player) {
     }
     updatePlayerModels();
     syncScoutWeapon(player);
+    if (player === player1) syncPlayerAppearance(player);
     const scoped = !thirdPersonEnabled || (player === player1 && scopeActive);
     const view = player.thirdPersonCamera || (player.thirdPersonCamera = new THREE.PerspectiveCamera());
     view.copy(logical, false);

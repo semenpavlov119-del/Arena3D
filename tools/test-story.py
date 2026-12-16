@@ -116,7 +116,7 @@ try:
         assert not page.locator('#story-subtitle').is_visible()
         run("campaignStory.signal('recording');campaignStory.update(performance.now())")
         assert page.locator('#story-subtitle').is_visible(), 'Later story events must remain available'
-        assert run("gameState==='dialogue' && campaignStory.isBlocking()")
+        assert run("gameState==='playing' && !campaignStory.isBlocking()")
         run('for(let i=1;i<150;i++)campaignStory.update(performance.now()+i*1000)')
         assert not page.locator('#story-subtitle').is_visible()
         assert run("gameState==='playing' && !campaignStory.isBlocking()")

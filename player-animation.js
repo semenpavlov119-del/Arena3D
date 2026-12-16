@@ -22,6 +22,123 @@ function createAnimatedScout(color) {
     model.userData.animatedBody = body;
     return model;
 }
+
+const scoutWeaponPosition = new THREE.Vector3(.06, -.65, 1.42);
+const exotrooperParents = {
+    head: 'body', armR: 'body', foreR: 'armR', armL: 'body', foreL: 'armL',
+    thighR: 'body', shinR: 'thighR', thighL: 'body', shinL: 'thighL'
+};
+let exotrooperParts;
+
+function createExotrooper(scoutBody) {
+    const { joints, wrists, parts } = exotrooperModelData;
+    const vector = values => new THREE.Vector3().fromArray(values);
+    if (!exotrooperParts) {
+        const loader = new THREE.TextureLoader();
+        const decode = (value, Type) => new Type(Uint8Array.from(atob(value), ch => ch.charCodeAt(0)).buffer);
+        exotrooperParts = parts.map(part => {
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(decode(part.positions, Float32Array), 3));
+            geometry.setAttribute('normal', new THREE.BufferAttribute(decode(part.normals, Float32Array), 3));
+            geometry.setAttribute('uv', new THREE.BufferAttribute(decode(part.uv, Float32Array), 2));
+            geometry.setAttribute('skinIndex', new THREE.BufferAttribute(decode(part.joints, Uint8Array), 4));
+            geometry.setAttribute('skinWeight', new THREE.BufferAttribute(decode(part.weights, Float32Array), 4));
+            const map = loader.load(part.texture);
+            map.colorSpace = THREE.SRGBColorSpace;
+            return { geometry, material: new THREE.MeshStandardMaterial({ map, roughness: .76 }) };
+        });
+    }
+
+    const group = new THREE.Group();
+    group.name = 'Exotrooper';
+    const scoutParts = scoutBody.children.filter(part => part.isMesh);
+    const bones = {};
+    const pose = Object.entries(joints).map(([name, values]) => {
+        const bone = bones[name] = new THREE.Bone();
+        bone.name = name;
+        const rest = vector(values);
+        bone.position.copy(rest);
+        group.add(bone);
+        const parentName = exotrooperParents[name];
+        const offset = parentName ? rest.sub(vector(joints[parentName])) : rest;
+        const source = scoutParts.find(part => part.userData.bone === name);
+        return { bone, parent: bones[parentName], offset, source, alignment: new THREE.Quaternion() };
+    });
+
+    // Align each arm's bind direction with Scout's weapon-ready pose before applying its motion.
+    for (const [side, elbow, wrist] of [
+        ['R', [-.01, -.27, -.14], [-.16, -.32, 0]],
+        ['L', [-.05, -.27, -.14], [.25, -.32, 0]]
+    ]) {
+        const upper = pose.find(joint => joint.bone.name === 'arm' + side);
+        const forearm = pose.find(joint => joint.bone.name === 'fore' + side);
+        upper.alignment.setFromUnitVectors(forearm.offset.clone().normalize(), vector(elbow).normalize());
+        const restWrist = vector(wrists[side]).sub(vector(joints['fore' + side]));
+        forearm.alignment.setFromUnitVectors(restWrist.normalize(), vector(wrist).normalize());
+    }
+
+    group.updateMatrixWorld(true);
+    const skeleton = new THREE.Skeleton(Object.values(bones));
+    for (const { geometry, material } of exotrooperParts) {
+        const mesh = new THREE.SkinnedMesh(geometry, material);
+        group.add(mesh);
+        mesh.bind(skeleton);
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        // Scout's geometry remains the hit target in PvP.
+        mesh.raycast = () => {};
+    }
+    group.position.copy(scoutBody.position);
+    group.quaternion.copy(scoutBody.quaternion);
+    return {
+        group, pose, scoutParts, forearm: bones.foreR,
+        wristOffset: vector(wrists.R).sub(vector(joints.foreR))
+    };
+}
+
+function updateExotrooperPose(exotrooper) {
+    for (const { bone, parent, offset, source, alignment } of exotrooper.pose) {
+        bone.quaternion.copy(source.quaternion).multiply(alignment);
+        bone.position.copy(offset);
+        if (parent) bone.position.applyQuaternion(parent.quaternion).add(parent.position);
+        else bone.position.applyQuaternion(source.quaternion).add(source.position);
+    }
+}
+
+function updateScoutWeaponPose(data) {
+    const hand = data.animatedBody.children.find(part => part.isMesh && part.userData.bone === 'foreR');
+    const socket = data.weaponSocket;
+    socket.quaternion.copy(hand.quaternion);
+    const exo = data.exotrooper;
+    if (exo?.group.visible) {
+        socket.position.copy(exotrooperScoutWrist).applyQuaternion(socket.quaternion).negate()
+            .add(exo.forearm.position);
+        socket.position.add(exotrooperWristPosition.copy(exo.wristOffset).applyQuaternion(exo.forearm.quaternion));
+    } else socket.position.copy(hand.position);
+}
+
+const exotrooperScoutWrist = new THREE.Vector3(.07, -.59, 1.29);
+const exotrooperWristPosition = new THREE.Vector3();
+let useExotrooper = typeof exotrooperModelData !== 'undefined';
+try { useExotrooper &&= localStorage.getItem('arena.playerModel') !== 'scout'; } catch {}
+
+function syncPlayerAppearance(player) {
+    const model = player.model;
+    const data = model?.userData;
+    if (!data?.animatedBody) return;
+    if (useExotrooper && !data.exotrooper) {
+        data.exotrooper = createExotrooper(data.animatedBody);
+        data.exotrooper.group.visible = false;
+        model.add(data.exotrooper.group);
+    }
+    const exo = data.exotrooper;
+    if (!exo || exo.group.visible === useExotrooper) return;
+    exo.group.visible = useExotrooper;
+    for (const part of exo.scoutParts) part.visible = !useExotrooper;
+    if (useExotrooper) updateExotrooperPose(exo);
+    updateScoutWeaponPose(data);
+}
+
 // The socket uses the same Blender-space forearm transform as the right hand.
 function syncScoutWeapon(player) {
     const data = player.model?.userData;
@@ -42,7 +159,7 @@ function syncScoutWeapon(player) {
     socket.userData.bone = 'foreR';
     const gun = new THREE.Group();
     gun.name = 'ScoutWorldWeapon';
-    gun.position.set(.06, -.65, 1.42);
+    gun.position.copy(scoutWeaponPosition);
     gun.rotation.set(-Math.PI / 2, 0, Math.PI);
     const muzzle = assembleWeapon(gun, weapons[player.weaponIndex]);
     gun.traverse(part => {
@@ -53,8 +170,6 @@ function syncScoutWeapon(player) {
         new THREE.MeshBasicMaterial({ color: 0xffc566, transparent: true, opacity: 0, depthWrite: false }));
     flash.position.copy(muzzle);
     gun.add(flash);
-    const hand = data.animatedBody.children.find(part => part.userData.bone === 'foreR');
-    if (hand) { socket.position.copy(hand.position); socket.quaternion.copy(hand.quaternion); }
     socket.add(gun);
     data.animatedBody.add(socket);
     data.weaponSocket = socket;
@@ -62,6 +177,7 @@ function syncScoutWeapon(player) {
     data.worldMuzzle = muzzle;
     data.worldFlash = flash;
     data.worldWeaponIndex = player.weaponIndex;
+    updateScoutWeaponPose(data);
 }
 function animateScout(player, delta) {
     const model = player.model;
@@ -96,11 +212,8 @@ function animateScout(player, delta) {
         const blend = 1-Math.exp(-delta*20);
         mesh.position.lerp(position,blend);mesh.quaternion.slerp(rotation,blend);
     }
-    const hand = data.animatedBody.children.find(part => part.isMesh && part.userData.bone === 'foreR');
-    if (hand && data.weaponSocket) {
-        data.weaponSocket.position.copy(hand.position);
-        data.weaponSocket.quaternion.copy(hand.quaternion);
-    }
+    if (data.exotrooper?.group.visible) updateExotrooperPose(data.exotrooper);
+    updateScoutWeaponPose(data);
 }
 let thirdPersonEnabled = true;
 try { thirdPersonEnabled = localStorage.getItem('arena.thirdPerson') !== 'false'; } catch {}
@@ -108,6 +221,9 @@ function updateViewButton() {
     document.getElementById('btn-camera-view').textContent = document.documentElement.lang !== 'en'
         ? (thirdPersonEnabled ? 'Вид: 3-е лицо · V' : 'Вид: 1-е лицо · V')
         : (thirdPersonEnabled ? 'View: third person · V' : 'View: first person · V');
+    const modelButton = document.getElementById('btn-player-model');
+    const label = document.documentElement.lang === 'en' ? 'Player model' : 'Модель игрока';
+    modelButton.textContent = `${label}: ${useExotrooper ? 'Exotrooper' : 'Scout'}`;
 }
 function togglePlayerView() {
     thirdPersonEnabled = !thirdPersonEnabled;
@@ -115,6 +231,13 @@ function togglePlayerView() {
     updateViewButton();
 }
 document.getElementById('btn-camera-view').addEventListener('click', togglePlayerView);
+const playerModelButton = document.getElementById('btn-player-model');
+playerModelButton.hidden = typeof exotrooperModelData === 'undefined';
+playerModelButton.addEventListener('click', () => {
+    useExotrooper = !useExotrooper;
+    try { localStorage.setItem('arena.playerModel', useExotrooper ? 'exotrooper' : 'scout'); } catch {}
+    updateViewButton();
+});
 window.addEventListener('keydown', event => {
     if (event.code === 'KeyV' && !event.repeat && !/INPUT|TEXTAREA|SELECT/.test(event.target.tagName)) {
         event.preventDefault();togglePlayerView();

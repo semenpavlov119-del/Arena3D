@@ -1,4 +1,4 @@
-"""Combat freeze, automatic radio captions, pause ownership and caption placement."""
+"""Movement during dialogue, automatic radio captions, pause ownership and caption placement."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -11,28 +11,33 @@ with sync_playwright() as p:
     page.wait_for_function("typeof campaignStory !== 'undefined' && levelData && document.getElementById('campaign-select').options.length>0")
     def run(code):return page.evaluate(code)
     run("document.getElementById('splash-screen').remove();captureGamePointer=()=>{};panelMode.value='off';updatePanelMode();currentLang='ru';applyLanguage();startCampaign(0)")
-    assert run("gameState==='dialogue' && campaignStory.isBlocking()")
-    assert run("CAMPAIGN_STORY.chapters.every(c=>c.clips.find(s=>s.id==='intro').blocking) && !CAMPAIGN_STORY.chapters[0].clips.find(s=>s.id==='power').blocking")
-    run("spawnEnemy(false,'sniper');player1.mag=2;player1.reload();throwGrenade(player1)")
-    snapshot="JSON.stringify({elapsed:operation.elapsed,health:player1.health,protection:missionProtectionUntil,reload:player1.reloadElapsed,enemy:enemies.map(e=>e.position.toArray()),grenades:thrownGrenades.map(g=>({pos:g.position.toArray(),age:g.userData.age}))})"
-    before=run(snapshot)
-    page.wait_for_timeout(1200)
-    assert run(snapshot)==before, 'Intro must freeze damage, enemies, grenades, reload and operation time'
+    assert run("gameState==='playing' && !campaignStory.isBlocking()")
+    assert run("CAMPAIGN_STORY.chapters.every(c=>c.clips.every(s=>!s.blocking))")
+    def check_movement():
+        assert page.locator('#story-subtitle').is_visible()
+        start=run('[player1.camera.position.x,player1.camera.position.z]')
+        page.keyboard.down('w')
+        try:
+            page.wait_for_function('([x,z])=>Math.hypot(player1.camera.position.x-x,player1.camera.position.z-z)>0.05',arg=start,timeout=5000)
+        finally:
+            page.keyboard.up('w')
+        assert page.locator('#story-subtitle').is_visible()
+    check_movement()
     assert run("getEl('mission-objective').textContent.split('\\n')[0]===getMissionName(0)")
     assert 'Город: восстановить питание' not in page.locator('#mission-objective').inner_text()
     assert page.locator('#story-subtitle button').count()==0
-    # Escape pauses the scene itself; Resume must not let combat run behind it.
+    # Escape pauses the scene itself; Resume restores gameplay.
     page.keyboard.press('Escape')
     assert run("gameState==='paused' && !pauseMenu.classList.contains('menu-hidden')")
     text=page.locator('#story-subtitle .story-line').text_content()
     run('for(let i=1;i<200;i++)campaignStory.update(performance.now()+i*1000)')
     assert page.locator('#story-subtitle .story-line').text_content()==text
     run("openSettings('pause');closeSettings();togglePause()")
-    assert run("gameState==='dialogue' && pauseMenu.classList.contains('menu-hidden')")
+    assert run("gameState==='playing' && pauseMenu.classList.contains('menu-hidden')")
     run('handleYandexPlatformPause();for(let i=1;i<200;i++)campaignStory.update(performance.now()+i*1000)')
     assert page.locator('#story-subtitle .story-line').text_content()==text
     run('handleYandexPlatformResume()')
-    assert run("gameState==='dialogue'")
+    assert run("gameState==='playing'")
     run('for(let i=1;i<200;i++)campaignStory.update(performance.now()+i*1000)')
     assert run("gameState==='playing' && !campaignStory.isBlocking()")
     page.wait_for_function('operation.elapsed>0')
@@ -46,9 +51,8 @@ with sync_playwright() as p:
     run('for(let i=1;i<100;i++)campaignStory.update(performance.now()+i*1000)')
     assert not page.locator('#story-subtitle').is_visible()
     run("campaignStory.signal('recording');campaignStory.update(performance.now())")
-    assert run("gameState==='dialogue' && campaignStory.isBlocking()")
-    before=run(snapshot);page.wait_for_timeout(500)
-    assert run(snapshot)==before
+    assert run("gameState==='playing' && !campaignStory.isBlocking()")
+    check_movement()
     # Caption placement: keep the center clear in narrow desktop and touch layouts.
     page.set_viewport_size({'width':390,'height':844})
     for touch in ['off','on']:
@@ -72,16 +76,12 @@ with sync_playwright() as p:
     assert run("getEl('story-subtitle').getBoundingClientRect().top>innerHeight/2"), 'Landscape center must stay clear'
     assert run("getEl('hud1').getBoundingClientRect().right<=getEl('story-subtitle').getBoundingClientRect().left || getEl('hud1').getBoundingClientRect().top>=getEl('story-subtitle').getBoundingClientRect().bottom"), 'Landscape HUD overlap'
     page.screenshot(path=str(Path(__file__).parent/'story-radio-landscape.png'))
-    # A survival mission must retain all of its time during the briefing.
+    # The mission clock runs during the briefing.
     run('startCampaign(1)')
-    remaining=run('campaignMissions[1].timeLeft ?? campaignMissions[1].time')
-    page.wait_for_timeout(500)
-    assert run('campaignMissions[1].timeLeft ?? campaignMissions[1].time')==remaining
-    run('for(let i=1;i<200;i++)campaignStory.update(performance.now()+i*1000)')
     page.wait_for_function('campaignMissions[1].timeLeft<campaignMissions[1].time')
     # Mode switch cannot retain a story-owned pause.
     run("startCampaign(0);startSolo('city')")
     assert run("gameState==='playing' && !campaignStory.isBlocking()")
     assert not errors,errors
-    print('PASS: intro/story combat freeze, auto-resume, ordinary radio, Escape/settings/platform pause, timers, title, narrow desktop/touch placement, mode switch; no pageerror')
+    print('PASS: intro and recording movement, ordinary radio, Escape/settings/platform pause, timers, title, narrow desktop/touch placement, mode switch; no pageerror')
     browser.close()
