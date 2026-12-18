@@ -2857,6 +2857,7 @@ class Player {
         this.model = null;
         this.detectorActive = false;
         this.detectorTimer = 0;
+        this.snareTimer = 0;
         this.tutorialStep = 0;
     }
     shoot() {
@@ -2982,6 +2983,7 @@ class Player {
     respawn() {
         this.reloading = false; this.reloadElapsed = 0; this.setReloadProgress(0);
         this.detectorActive = false; this.detectorTimer = 0;
+        this.snareTimer = 0;
         this.damageFeedback = 0;
         this.hitFeedbackUntil = 0;
         this.nextShotEffect = 0;
@@ -3564,6 +3566,7 @@ const airstrikeMarkers = new Set();
 function clearArenaCombat() {
     riftBlackout.style.opacity = '0';
     clearParkourPlatforms();
+    if (typeof EnemyAI !== 'undefined') EnemyAI.clearTraps();
     bossLabel.textContent = '';
     walls.forEach(w => { scene.remove(w); w.geometry.dispose(); w.material.dispose(); }); walls.length = 0;
     enemies.forEach(e => scene.remove(e)); enemies.length = 0; updateEnemyCount();
@@ -3990,6 +3993,7 @@ function registerEnemy(enemy, spawnY=0) {
     data.scanSurfaces = surfaces;
     data.scanActive = false;
     if (!data.isKamikaze && !data.isMimic && !data.summit) equipEnemy(enemy);
+    if (typeof EnemyAI !== 'undefined') EnemyAI.initialize(enemy);
     if (data.isInvisible) setEnemyOpacity(enemy, INVISIBLE_BASE_OPACITY);
     if (isNetCoop() && netIsHost) data.networkId = ++netMatch.enemyId;
     enemies.push(enemy);
@@ -4381,7 +4385,7 @@ function spawnMedic(pos, boss = null, angle = 0) {
     const medic = createSpecialEnemy('Medic_Drone');
     medic.position.set(pos.x, boss?.userData.standingHeight ?? 1.4, pos.z);
     medic.userData = { health: 5, maxHealth: 5, speed: 3, shootCooldown: 3,
-        lastShot: 0, targetDir: new THREE.Vector3() };
+        lastShot: 0, targetDir: new THREE.Vector3(), isMedic: true };
     if (boss) {
         const formationOffset = new THREE.Vector3(2.6 * Math.cos(angle), 0, 2.6 * Math.sin(angle));
         if (spawnAreaIsClear(pos.x + formationOffset.x, pos.z + formationOffset.z, .75, 2.6, getCollisionBoxes())) {
@@ -4728,7 +4732,7 @@ function isHeadshotHit(object, point) {
 }
 function headshotSound() { playEffect('headshot', .28); }
 
-function killEnemy(enemy, castlePulse=false) {
+function killEnemy(enemy, castlePulse=false, killerEnemy=null) {
     // Защита от повторного вызова: explode() у камикадзе ниже может рекурсивно
     // вызвать killEnemy() для этого же врага ещё раз (он попадает в радиус
     // собственного взрыва раньше, чем успевает быть удалён из enemies).
@@ -4742,7 +4746,7 @@ function killEnemy(enemy, castlePulse=false) {
     if (operation) operation.kills++;
     if (trainingRoute?.target === enemy) trainingRoute.targetHit = true;
     if (!enemy.userData.isKamikaze) playEffect('enemy-death', .33, enemy.position, enemy.userData.isBoss ? .72 : 1);
-    if (!enemy.userData.exploded && player1.alive) awards.kill(enemy.userData);
+    if (!enemy.userData.exploded && !killerEnemy && player1.alive) awards.kill(enemy.userData);
 
     spawnParticles(enemy.position, enemy.userData.isBoss ? 0xff0000 : 0xff4444, enemy.userData.isBoss ? 35 : 20);
 
@@ -5099,6 +5103,7 @@ function rocketTargets() {
         if (player2.alive && player2.model) targets.push(player2.model);
     } else {
         targets.push(...enemies);
+        if (typeof EnemyAI !== 'undefined') targets.push(...EnemyAI.getTrapTargets());
     }
     return targets;
 }
@@ -5110,9 +5115,13 @@ function rocketImpact(projectile, delta) {
     return ray.intersectObjects(rocketTargets(), true)[0];
 }
 
-function explode(position, damage, radius) {
+function explode(position, damage, radius, attackerEnemy = null) {
     explosionSound(position);
     window.spawnExplosionEffect(position, 0xff6600, radius);
+    if (typeof EnemyAI !== 'undefined') {
+        EnemyAI.notifySound(position, Math.max(32, radius * 2.5), 'explosion');
+        EnemyAI.explodeTraps(position, radius);
+    }
     if (isNetCoop()) {
         for (const enemy of [...enemies]) {
             if (position.distanceTo(enemy.position) < radius) damageNetEnemy(enemy, damage);
@@ -5126,13 +5135,19 @@ function explode(position, damage, radius) {
         for (const enemy of [...enemies]) {
             if (!enemies.includes(enemy)) continue; // уже убит в этом же цикле (например, другим взрывом)
             if (enemy.userData.warded || enemy.userData.orbit?.children.length) continue;
+            if (attackerEnemy && enemy.userData.trainingDummy) continue;
             if (position.distanceTo(enemy.position) < radius) {
+                if (attackerEnemy && headshotOnlyMode) continue;
                 enemy.userData.health -= damage;
                 if (enemy.userData.bossType === 'impostor') enemy.userData.revealed = true;
                 applyEnemyDamageColor(enemy);
                 spawnParticles(enemy.position, 0xff4400, 10);
                 revealInvisible(enemy);
-                if (enemy.userData.health <= 0) killEnemy(enemy);
+                if (typeof EnemyAI !== 'undefined') {
+                    if (attackerEnemy) EnemyAI.onEnemyHitByEnemy(enemy, attackerEnemy, damage, true);
+                    else EnemyAI.onPlayerDamagedEnemy(enemy);
+                }
+                if (enemy.userData.health <= 0) killEnemy(enemy, false, attackerEnemy);
             }
         }
         if (gameMode === 'basedefense' && baseObject && position.distanceTo(baseObject.position) < radius) {
@@ -5149,7 +5164,7 @@ function explode(position, damage, radius) {
     spawnParticles(position, 0xff8800, 20);
 }
 
-function detonateKamikaze(enemy, playerDistance) {
+function detonateKamikaze(enemy, playerDistance, rivalEnemy = null) {
     const data = enemy.userData;
     if (!data.isKamikaze || data.exploded || !enemies.includes(enemy)) return false;
 
@@ -5163,8 +5178,8 @@ function detonateKamikaze(enemy, playerDistance) {
         playEffect('explosion-1', .4, blastPosition);
     } else {
         data.exploded = true;
-        killEnemy(enemy);
-        explode(blastPosition, 10, KAMIKAZE_BLAST_RADIUS);
+        killEnemy(enemy, false, rivalEnemy ? enemy : null);
+        explode(blastPosition, 10, KAMIKAZE_BLAST_RADIUS, rivalEnemy ? enemy : null);
     }
 
     if (player1.alive && playerDistance < KAMIKAZE_BLAST_RADIUS) {
@@ -5565,7 +5580,10 @@ function shoot(player) {
     }
 
     player.lastShot = now;
-    if (player === player1) awards.attack();
+    if (player === player1) {
+        awards.attack();
+        if (typeof EnemyAI !== 'undefined') EnemyAI.notifySound(player.camera.position, 36, 'gunshot');
+    }
     player.mag--;
     if (operation && player === player1) operation.shots++;
     weaponSound(wp.key);
@@ -5645,13 +5663,18 @@ function processShot(shooter, raycaster, damage) {
     }
     if (gameMode === 'solo' || gameMode === 'campaign' || gameMode === 'tutorial' || gameMode === 'basedefense' || gameMode === 'invasion') {
         awards.shot();
-        const intersects = raycaster.intersectObjects([...getShotObstacles(), ...enemies], true);
+        const trapTargets = typeof EnemyAI !== 'undefined' ? EnemyAI.getTrapTargets() : [];
+        const intersects = raycaster.intersectObjects([...getShotObstacles(), ...enemies, ...trapTargets], true);
         const first = intersects[0]?.object;
         const firstEnemy = first && findEnemy(first);
-        if (!firstEnemy || first.userData.isShield || firstEnemy.userData.warded || firstEnemy.userData.orbit?.children.length) awards.miss();
+        if (!first?.userData?.enemyTrap && (!firstEnemy || first.userData.isShield || firstEnemy.userData.warded || firstEnemy.userData.orbit?.children.length)) awards.miss();
         if (intersects.length) {
             const hit = intersects[0];
             let obj = hit.object;
+            if (obj.userData?.enemyTrap && typeof EnemyAI !== 'undefined') {
+                EnemyAI.hitTrapObject(obj);
+                return;
+            }
             if (obj.userData && obj.userData.isShield) {
                 // Неразрушимый щит спереди — урон не проходит, только искры и звук удара
                 spawnParticles(hit.point, 0x88ccff, 6);
@@ -5704,6 +5727,7 @@ function processShot(shooter, raycaster, damage) {
                 }
                 applyEnemyDamageColor(enemy);
                 revealInvisible(enemy);
+                if (typeof EnemyAI !== 'undefined' && shooter === player1) EnemyAI.onPlayerDamagedEnemy(enemy);
                 if (enemy.userData.isMimic && !enemy.userData.revealed) {
                     playEffect('mimic', .4, enemy.position);
                     enemy.userData.revealed = true;
@@ -5935,36 +5959,8 @@ const NET_SEND_INTERVAL = 1 / 20; // 20 обновлений в секунду
 
 // ==================== Enemy combat AI ====================
 function initializeEnemyAI(enemy) {
-    const data = enemy.userData;
-    if (data.aiInitialized) return data;
-
-    let preferredRange = 9 + Math.random() * 3;
-    let minimumRange = 5;
-    let maximumRange = 15;
-    if (data.isSniper) {
-        preferredRange = data.weapon.range * .55;
-        minimumRange = preferredRange * .65;
-        maximumRange = preferredRange * 1.2;
-    } else if (data.isKamikaze) {
-        preferredRange = 0; minimumRange = 0; maximumRange = 2;
-    } else if (data.isShielded) {
-        preferredRange = 4; minimumRange = 2.2; maximumRange = 7;
-    } else if (data.isInvisible) {
-        preferredRange = 7; minimumRange = 4; maximumRange = 11;
-    } else if (data.isBoss) {
-        preferredRange = 10; minimumRange = 6; maximumRange = 14;
-    }
-
-    data.aiInitialized = true;
-    data.preferredRange = preferredRange;
-    data.minimumRange = minimumRange;
-    data.maximumRange = maximumRange;
-    data.strafeSide = Math.random() < 0.5 ? -1 : 1;
-    data.nextTacticChange = 0;
-    data.stuckTime = 0;
-    data.lastPosition = enemy.position.clone();
-    if (!data.targetDir) data.targetDir = new THREE.Vector3();
-    return data;
+    if (typeof EnemyAI !== 'undefined') return EnemyAI.initialize(enemy);
+    return enemy.userData;
 }
 
 function enemyHasLineOfSight(enemy, target, distance, wallBoxes) {
@@ -6021,113 +6017,21 @@ function rotateFlatDirection(direction, angle) {
     ).normalize();
 }
 
-function chooseEnemyMovement(enemy, target, distance, currentTime, delta, wallBoxes) {
-    const data = initializeEnemyAI(enemy);
-    if (data.isMimic && !data.revealed) return new THREE.Vector3();
-
-    if (currentTime >= data.nextTacticChange) {
-        data.nextTacticChange = currentTime + 1.2 + Math.random() * 2.2;
-        if (Math.random() < 0.55) data.strafeSide *= -1;
+function chooseEnemyMovement(enemy, target, distance, currentTime, delta, wallBoxes, decision = null) {
+    if (typeof EnemyAI !== 'undefined') {
+        const activeDecision = decision || { aiState: 'engage', moveGoal: target, target, canSee: true, dist: distance };
+        return EnemyAI.chooseMovement(enemy, activeDecision, currentTime, delta, wallBoxes);
     }
-
-    const toward = target.clone().sub(enemy.position).setY(0);
-    if (toward.lengthSq() < 0.0001) return new THREE.Vector3();
-    toward.normalize();
-    const sideways = new THREE.Vector3(-toward.z, 0, toward.x).multiplyScalar(data.strafeSide);
-    const desired = new THREE.Vector3();
-
-    if (data.isKamikaze) {
-        desired.copy(toward);
-    } else if (distance < data.minimumRange) {
-        desired.copy(toward).multiplyScalar(-1).addScaledVector(sideways, 0.65);
-    } else if (distance > data.maximumRange) {
-        const flankStrength = data.isInvisible ? 0.9 : (data.isSniper ? 0.25 : 0.45);
-        desired.copy(toward).addScaledVector(sideways, flankStrength);
-    } else {
-        const rangeError = (distance - data.preferredRange) / Math.max(1, data.preferredRange);
-        desired.copy(sideways).addScaledVector(toward, THREE.MathUtils.clamp(rangeError, -0.55, 0.55));
-    }
-
-    if (currentMapId === 'sky_islands' && distance > data.maximumRange) {
-        const p = enemy.position;
-        const outerX = Math.abs(p.x)>13 || Math.abs(target.x)>13;
-        const outerZ = p.z < -13 || target.z < -13;
-        let waypoint = null;
-        if (Math.abs(p.x)>13 && (Math.sign(p.x)!==Math.sign(target.x) || Math.abs(target.x)<=13))
-            waypoint = new THREE.Vector3(Math.abs(p.z)>1 ? p.x : 0,p.y,0);
-        else if (p.z < -13 && target.z >= -13)
-            waypoint = new THREE.Vector3(0,p.y,Math.abs(p.x)>1 ? p.z : 0);
-        else if (outerX && Math.abs(p.x)<=13 && Math.abs(target.x)>13)
-            waypoint = new THREE.Vector3(Math.abs(p.z)>1 ? p.x : target.x,p.y,0);
-        else if (outerZ && p.z>=-13 && target.z < -13)
-            waypoint = new THREE.Vector3(0,p.y,Math.abs(p.x)>1 ? p.z : target.z);
-        if (waypoint) desired.copy(waypoint).sub(p);
-    }
-    const climbMap = climbMaps[currentMapId];
-    if (climbMap) {
-        const offset = target===player1.camera.position ? player1.height : 0;
-        const {layer,height,solids} = climbMap;
-        const level = layer(target,offset);
-        const from = layer(enemy.position,data.standingHeight);
-        const cable = needsSkyCable(enemy.position,target,from,level);
-        if (distance>data.maximumRange || from!==level || cable) {
-            const access = mapClimbAccess(enemy.position,data.standingHeight,level,cable);
-            const goal = access ? new THREE.Vector3(access.from.x ?? access.x,access.from.y,access.from.z) : target.clone();
-            if (!access) goal.y -= offset;
-            const waypoint = plantRoute(enemy,goal,height,layer,solids,true);
-            if (waypoint) desired.set(waypoint.x-enemy.position.x,0,waypoint.z-enemy.position.z).normalize();
-        }
-    }
-    if (currentMapId === 'relay') {
-        const direction = Math.sign(target.x - enemy.position.x);
-        const doors = direction > 0 ? [-78,-40,40,78] : [78,40,-40,-78];
-        const door = doors.find(x => (x - enemy.position.x) * direction >= -2 &&
-            (target.x - x) * direction > 2);
-        if (door !== undefined) {
-            const approach = Math.abs(enemy.position.z) > 2 ? -3 : 4;
-            desired.set(door + approach * direction - enemy.position.x, 0, -enemy.position.z).normalize();
-        }
-    }
-    if (currentMapId==='shifting_maze') {
-        const waypoint = mazeWaypoint(enemy,target);
-        if (waypoint) desired.set(waypoint.x-enemy.position.x,0,waypoint.z-enemy.position.z).normalize();
-    }
-    if (terrainSites[currentMapId] || currentMapId==='roofs' || currentMapId==='factory' || currentMapId==='powerplant' || currentMapId==='city' || currentMapId==='ruins' || currentMapId === 'skyscraper' || currentMapId==='forest') {
-        const waypoint=terrainSites[currentMapId] ? plantRoute(enemy,target,siteHeight,siteLayer,siteSolids) : currentMapId==='roofs' ? plantRoute(enemy,target,roofHeight,roofLayer,roofSolids) : currentMapId==='factory' ? plantRoute(enemy,target,factoryHeight,factoryLayer,factorySolids) : currentMapId==='powerplant' ? plantRoute(enemy,target) : currentMapId==='city' ? cityWaypoint(enemy,target) : currentMapId==='ruins' ? ruinsWaypoint(enemy,target) : currentMapId==='forest' ? forestWaypoint(enemy,target) : towerStairTarget(enemy,target);
-        if (waypoint) desired.set(waypoint.x-enemy.position.x,0,waypoint.z-enemy.position.z).normalize();
-    }
-    const separation = new THREE.Vector3();
-    for (const other of enemies) {
-        if (other === enemy) continue;
-        const offset = enemy.position.clone().sub(other.position).setY(0);
-        const gap = offset.length();
-        if (gap > 0.001 && gap < 2.4) {
-            separation.addScaledVector(offset.normalize(), (2.4 - gap) / 2.4);
-        }
-    }
-    desired.addScaledVector(separation, data.isKamikaze ? 0.45 : 1.15);
-    if (desired.lengthSq() < 0.0001) desired.copy(sideways);
-    desired.normalize();
-
-    const probeDistance = Math.max(0.7, data.speed * delta * 3);
-    const turn = data.strafeSide;
-    const candidates = [
-        desired,
-        rotateFlatDirection(desired, turn * Math.PI / 5),
-        rotateFlatDirection(desired, -turn * Math.PI / 5),
-        rotateFlatDirection(desired, turn * Math.PI / 2),
-        rotateFlatDirection(desired, -turn * Math.PI / 2)
-    ];
-    return candidates.find(candidate => !movementIsBlocked(enemy, candidate, probeDistance, wallBoxes)) || new THREE.Vector3();
+    return new THREE.Vector3();
 }
 
-function fireEnemyBullet(enemy, target, distance, isSniper) {
+function fireEnemyBullet(enemy, target, distance, isSniper, targetEnemy = null) {
     const data = enemy.userData;
     const weapon = data.weapon;
     const speed = weapon.bulletSpeed * (DIFFICULTY_SETTINGS[difficulty]?.speedMult || 1);
     const origin = (data.gun || enemy).localToWorld(data.muzzle.clone());
     const predictedTarget = target.clone();
-    if (target === player1.camera.position && player1.velocity) {
+    if (!targetEnemy && target === player1.camera.position && player1.velocity) {
         const leadTime = Math.min(0.65, distance / speed);
         predictedTarget.x += player1.velocity.x * leadTime;
         predictedTarget.z += player1.velocity.z * leadTime;
@@ -6149,7 +6053,12 @@ function fireEnemyBullet(enemy, target, distance, isSniper) {
         bullet.quaternion.setFromUnitVectors(weapon.explosive ? _tracerUp : new THREE.Vector3(0, 0, 1), aimedDirection);
         bullet.position.copy(origin);
         bullet.userData = {
-            explosive: !!weapon.explosive, sniperHit: isSniper && !weapon.explosive, targetsPlayer: target === player1.camera.position || (isNetCoop() && target === player2.camera.position),
+            explosive: !!weapon.explosive,
+            sniperHit: isSniper && !weapon.explosive,
+            targetsPlayer: !targetEnemy && (target === player1.camera.position || (isNetCoop() && target === player2.camera.position)),
+            attacker: enemy,
+            attackerFaction: data.faction,
+            targetEnemy,
             velocity: aimedDirection.multiplyScalar(speed),
             life: weapon.range / speed,
             damage: weapon.explosive ? GRENADE_DAMAGE : weapon.key === 'railgun' ? 15 : weapon.pellets ? 3 : weapon.automatic ? 5 : 10,
@@ -6354,19 +6263,20 @@ function animate(timestamp) {
     if (((gameMode === 'solo' || gameMode === 'campaign' || gameMode === 'tutorial' || gameMode === 'basedefense' || gameMode === 'invasion') && player1.alive) || (isNetCoop() && netIsHost)) {
         const defaultTarget = isBaseDefense() && baseObject ? baseObject.position : player1.camera.position;
         const wallBoxes = getCollisionBoxes();
+        if (typeof EnemyAI !== 'undefined') EnemyAI.updateTraps(delta, currentTime);
         for (const enemy of [...enemies]) {
             if (!enemies.includes(enemy)) continue;
             if (enemy.userData.trainingDummy) continue;
             const data = initializeEnemyAI(enemy);
-            const target = isNetCoop() && (!baseObject || data.isSniper)
+            const baseTarget = isNetCoop() && (!baseObject || data.isSniper)
                 ? nearestNetPlayer(enemy.position).camera.position
                 : data.summoner ? player1.camera.position : defaultTarget;
-            if(enemyLiftTravel(enemy,target,delta,wallBoxes))continue;
+            if(enemyLiftTravel(enemy,baseTarget,delta,wallBoxes))continue;
             if (climbMaps[currentMapId] && !data.buried && !data.summit && (!data.isMimic || data.revealed)) {
                 if (!mapClimbers.has(enemy)) {
                     const {layer} = climbMaps[currentMapId];
-                    const level = layer(target,target===player1.camera.position ? player1.height : 0);
-                    const cable = needsSkyCable(enemy.position,target,layer(enemy.position,data.standingHeight),level);
+                    const level = layer(baseTarget,baseTarget===player1.camera.position ? player1.height : 0);
+                    const cable = needsSkyCable(enemy.position,baseTarget,layer(enemy.position,data.standingHeight),level);
                     const access = mapClimbAccess(enemy.position,data.standingHeight,level,cable);
                     if (atMapClimb(enemy.position,data.standingHeight,access)) mapClimbers.set(enemy,access);
                 }
@@ -6377,7 +6287,7 @@ function animate(timestamp) {
             }
             if (currentMapId==='shifting_maze' && !data.buried && !data.summit && (!data.isMimic || data.revealed)) {
                 if (!forestClimbers.has(enemy) && !forestRopeWait(enemy)) {
-                    const end = mazeRopeEnd(enemy.position,data.standingHeight,mazeLayer(target));
+                    const end = mazeRopeEnd(enemy.position,data.standingHeight,mazeLayer(baseTarget));
                     if (end) forestClimbers.set(enemy,end);
                 }
                 if (advanceForestClimb(enemy,enemy.position,data.standingHeight,delta)) {
@@ -6388,7 +6298,7 @@ function animate(timestamp) {
             if (currentMapId==='forest' && !data.buried && !data.summit && (!data.isMimic || data.revealed)) {
                 if (!forestClimbers.has(enemy) && !forestRopeWait(enemy)) {
                     const end=forestRopeEnd(enemy.position,data.standingHeight);
-                    if (end && end.descending !== (forestRadarFloor(target)===1))
+                    if (end && end.descending !== (forestRadarFloor(baseTarget)===1))
                         forestClimbers.set(enemy,end);
                 }
                 if (advanceForestClimb(enemy,enemy.position,data.standingHeight,delta)) {
@@ -6397,7 +6307,7 @@ function animate(timestamp) {
                 }
             }
             if(currentMapId==='castle' && gameMode==='basedefense' && moveCastleRefugee(enemy,delta,wallBoxes)) continue;
-            const busy = updateBossAbility(enemy, target, delta, wallBoxes);
+            const busy = updateBossAbility(enemy, baseTarget, delta, wallBoxes);
             settleEnemyOnTerrain(enemy);
             if (busy) continue;
             if (data.isMimic && data.bossType !== 'impostor') {
@@ -6408,24 +6318,35 @@ function animate(timestamp) {
                 if (!data.gun) equipEnemy(enemy);
                 else if (!data.gun.parent) enemy.add(data.gun);
             }
-            const dx = target.x - enemy.position.x;
-            const dz = target.z - enemy.position.z;
-            const dist = Math.hypot(dx, dz);
+            const decision = typeof EnemyAI !== 'undefined'
+                ? EnemyAI.decide(enemy, baseTarget, currentTime, delta, wallBoxes)
+                : {
+                    target: baseTarget,
+                    targetEnemy: null,
+                    isRival: false,
+                    canSee: !(data.isMimic && !data.revealed) && enemyHasLineOfSight(enemy, baseTarget, enemy.position.distanceTo(baseTarget), wallBoxes),
+                    dist: Math.hypot(baseTarget.x - enemy.position.x, baseTarget.z - enemy.position.z),
+                    aiState: 'engage',
+                    moveGoal: baseTarget
+                };
+            const target = decision.target;
+            const dist = decision.dist;
             const dormantMimic = data.isMimic && !data.revealed;
-            const canSee = !dormantMimic && enemyHasLineOfSight(enemy, target, dist, wallBoxes);
+            const canSee = !dormantMimic && decision.canSee;
             if (canSee && !data.isInvisible && dist < 23 && currentTime >= (data.nextVoice || 0)) {
                 const voice = data.isKamikaze ? 'kamikaze' : data.isBoss ? 'boss' : data.isMimic ? 'mimic' : 'alien';
                 playEffect(voice, data.isKamikaze || data.isBoss ? .36 : .16, enemy.position);
                 data.nextVoice = currentTime + 4 + Math.random() * 5;
             }
 
-            if (data.isKamikaze && player1.alive) {
+            if (data.isKamikaze && (player1.alive || decision.targetEnemy)) {
                 const playerDistance = currentMapId==='shifting_maze' || climbMaps[currentMapId] || terrainSites[currentMapId] || currentMapId==='roofs' || currentMapId==='factory' || currentMapId==='powerplant' || currentMapId==='city' || currentMapId==='castle' || currentMapId==='ruins' || currentMapId === 'skyscraper' || currentMapId==='forest' ? player1.camera.position.distanceTo(enemy.position) : Math.hypot(
                     player1.camera.position.x - enemy.position.x,
                     player1.camera.position.z - enemy.position.z
                 );
-                if (playerDistance <= KAMIKAZE_TRIGGER_RADIUS &&
-                    detonateKamikaze(enemy, playerDistance)) {
+                const rivalDist = decision.targetEnemy ? enemy.position.distanceTo(decision.targetEnemy.position) : Infinity;
+                if ((playerDistance <= KAMIKAZE_TRIGGER_RADIUS && detonateKamikaze(enemy, playerDistance)) ||
+                    (rivalDist <= KAMIKAZE_TRIGGER_RADIUS && detonateKamikaze(enemy, playerDistance, decision.targetEnemy))) {
                     continue;
                 }
             }
@@ -6441,22 +6362,25 @@ function animate(timestamp) {
                 if (data.laser) data.laser.visible = canSee;
             }
             const shootingRange = data.weapon?.range || 0;
-            if (!data.isKamikaze && (!data.isSniper || data.aimTime >= 1.1) && canSee && enemy.position.distanceTo(target) <= shootingRange &&
+            const blockedByAlly = typeof EnemyAI !== 'undefined' && !decision.targetEnemy && EnemyAI.hasFriendlyInLineOfFire(enemy, target, dist);
+            if (!data.isKamikaze && (!data.isSniper || data.aimTime >= 1.1) && canSee && !blockedByAlly && enemy.position.distanceTo(target) <= shootingRange &&
                 (!data.weapon.explosive || dist > GRENADE_BLAST_RADIUS) &&
                 enemyBullets.length < MAX_ENEMY_BULLETS &&
                 currentTime - data.lastShot > (data.burstLeft ? data.weapon.fireRate : data.shootCooldown)) {
                 data.lastShot = currentTime;
                 if (data.weapon.automatic) data.burstLeft = data.burstLeft ? data.burstLeft - 1 : 2;
-                fireEnemyBullet(enemy, target, dist, data.isSniper);
+                fireEnemyBullet(enemy, target, dist, data.isSniper, decision.targetEnemy);
                 if (data.isSniper) data.aimTime = 0;
             }
 
-            const desiredDirection = chooseEnemyMovement(enemy, target, dist, currentTime, delta, wallBoxes);
+            const desiredDirection = chooseEnemyMovement(enemy, target, dist, currentTime, delta, wallBoxes, decision);
+            const speedMult = typeof EnemyAI !== 'undefined' ? EnemyAI.getSpeedMultiplier(enemy, decision) : 1;
+            const effectiveSpeed = data.speed * speedMult;
             if (desiredDirection.lengthSq() > 0.0001) {
                 const turnResponse = data.isKamikaze ? 7 : 3.5;
                 data.targetDir.lerp(desiredDirection, Math.min(1, turnResponse * delta)).normalize();
-                if (!movementIsBlocked(enemy, data.targetDir, data.speed * delta, wallBoxes)) {
-                    enemy.position.addScaledVector(data.targetDir, data.speed * delta);
+                if (!movementIsBlocked(enemy, data.targetDir, effectiveSpeed * delta, wallBoxes)) {
+                    enemy.position.addScaledVector(data.targetDir, effectiveSpeed * delta);
                     settleEnemyOnTerrain(enemy);
                 }
             }
@@ -6465,12 +6389,15 @@ function animate(timestamp) {
             data.stuckTime = movedDistance < 0.01 && desiredDirection.lengthSq() > 0 ? data.stuckTime + delta : 0;
             if (data.stuckTime > 0.8) {
                 data.strafeSide *= -1;
+                data.wallSlideDir = -(data.wallSlideDir || 1);
                 data.nextTacticChange = currentTime + 0.7;
                 data.stuckTime = 0;
             }
             data.lastPosition.copy(enemy.position);
 
-            if (data.isShielded) {
+            if (typeof EnemyAI !== 'undefined') {
+                EnemyAI.updateFacing(enemy, decision, desiredDirection, delta);
+            } else if (data.isShielded) {
                 // Щитоносец поворачивается медленно — это позволяет игроку обойти его и зайти со спины
                 _shieldLookHelper.position.copy(enemy.position);
                 _shieldLookHelper.lookAt(new THREE.Vector3(target.x, enemy.position.y, target.z));
@@ -6499,13 +6426,14 @@ function animate(timestamp) {
             if (shot.explosive && floor.visible) obstacles.push(floor);
             const obstacle = ray.intersectObjects(obstacles, false)[0];
             const hitRadius = shot.targetsPlayer ? 1.8 : 2.8;
-            const targets = shot.targetsPlayer
+            const primaryTargets = shot.targetsPlayer
                 ? (isNetCoop() ? [player1, player2].filter(player => player.alive) : [player1])
-                : baseObject ? [baseObject] : [];
+                : (!shot.targetEnemy && baseObject ? [baseObject] : []);
             let victim;
+            let hitEnemyVictim = null;
             let contact;
             let hitDistance = Infinity;
-            for (const candidate of targets) {
+            for (const candidate of primaryTargets) {
                 const center = shot.targetsPlayer ? candidate.camera.position : candidate.position;
                 const hitbox = new THREE.Sphere(center, hitRadius);
                 const point = hitbox.containsPoint(b.position) ? b.position : ray.ray.intersectSphere(hitbox, new THREE.Vector3());
@@ -6513,6 +6441,25 @@ function animate(timestamp) {
                     hitDistance = b.position.distanceTo(point);
                     victim = candidate;
                     contact = point.clone();
+                }
+            }
+            // Enemy-vs-enemy hit detection (rival duels & accidental crossfire)
+            if (shot.attacker && typeof EnemyAI !== 'undefined') {
+                for (const candidate of enemies) {
+                    if (candidate === shot.attacker) continue;
+                    const cd = candidate.userData;
+                    if (cd.trainingDummy || cd.buried || (cd.isMimic && !cd.revealed)) continue;
+                    if (cd.faction === shot.attackerFaction && candidate !== shot.targetEnemy && shot.age < 0.06) continue;
+                    const eRadius = cd.isBoss ? 1.4 : (cd.faction === shot.attackerFaction && candidate !== shot.targetEnemy ? 0.65 : 0.95);
+                    const center = new THREE.Vector3(candidate.position.x, candidate.position.y + 0.4, candidate.position.z);
+                    const hitbox = new THREE.Sphere(center, eRadius);
+                    const point = hitbox.containsPoint(b.position) ? b.position : ray.ray.intersectSphere(hitbox, new THREE.Vector3());
+                    if (point && b.position.distanceToSquared(point) < hitDistance * hitDistance) {
+                        hitDistance = b.position.distanceTo(point);
+                        victim = null;
+                        hitEnemyVictim = candidate;
+                        contact = point.clone();
+                    }
                 }
             }
             const hitTarget = hitDistance <= distance && hitDistance < (obstacle?.distance ?? Infinity);
@@ -6532,12 +6479,41 @@ function animate(timestamp) {
                 explosionSound(impact);
                 spawnGrenadeFireEffect(impact, GRENADE_BLAST_RADIUS);
                 window.spawnExplosionEffect(impact, 0xff6600, GRENADE_BLAST_RADIUS);
+                if (typeof EnemyAI !== 'undefined') EnemyAI.explodeTraps(impact, GRENADE_BLAST_RADIUS);
                 if (player1.camera.position.distanceTo(impact) < GRENADE_BLAST_RADIUS) player1.damage(Math.round(damage));
                 if (isNetCoop() && player2.alive && player2.camera.position.distanceTo(impact) < GRENADE_BLAST_RADIUS) {
                     netSend({ type: 'teamDamage', damage: Math.round(damage) });
                 }
                 if (isNetCoop()) netSend({ type: 'explosion', x: impact.x, y: impact.y, z: impact.z, radius: GRENADE_BLAST_RADIUS });
                 if (baseObject && baseObject.position.distanceTo(impact) < GRENADE_BLAST_RADIUS) damageBase(damage * .6);
+                if (!headshotOnlyMode && shot.attacker) {
+                    for (const e of [...enemies]) {
+                        if (!enemies.includes(e) || e === shot.attacker || e.userData.trainingDummy || e.userData.warded || e.userData.orbit?.children.length) continue;
+                        if (e.position.distanceTo(impact) < GRENADE_BLAST_RADIUS * 0.7) {
+                            e.userData.health -= 5;
+                            applyEnemyDamageColor(e);
+                            revealInvisible(e);
+                            if (typeof EnemyAI !== 'undefined') EnemyAI.onEnemyHitByEnemy(e, shot.attacker, 5, true);
+                            if (e.userData.health <= 0) killEnemy(e, false, shot.attacker);
+                        }
+                    }
+                }
+            } else if (hitTarget && hitEnemyVictim) {
+                const hd = hitEnemyVictim.userData;
+                if (hd.warded || hd.orbit?.children.length) {
+                    spawnParticles(impact, 0x47bbbd, 6);
+                } else if (hd.isShielded && hitEnemyVictim.worldToLocal(b.position.clone()).z > 0.1) {
+                    spawnParticles(impact, 0x88ccff, 6);
+                    shieldClangSound();
+                } else if (!headshotOnlyMode) {
+                    const infightDamage = Math.max(1, Math.round(shot.damage * 0.35));
+                    hd.health -= infightDamage;
+                    applyEnemyDamageColor(hitEnemyVictim);
+                    revealInvisible(hitEnemyVictim);
+                    spawnParticles(impact, 0xff4444, 5);
+                    if (typeof EnemyAI !== 'undefined') EnemyAI.onEnemyHitByEnemy(hitEnemyVictim, shot.attacker, infightDamage, false);
+                    if (hd.health <= 0) killEnemy(hitEnemyVictim, false, shot.attacker);
+                }
             } else if (hitTarget && shot.targetsPlayer) {
                 if (victim === player2) netSend({ type: 'teamDamage', damage: Math.round(damage) });
                 else {
@@ -6846,7 +6822,9 @@ function updatePlayerMovement(player, keys, delta) {
     if (keys['KeyD'] || keys['ArrowRight']) { mx += right.x; mz += right.z; }
     const len = Math.sqrt(mx*mx+mz*mz);
     if (len > 1) { mx /= len; mz /= len; }
-    const speed = player.speed * ((keys['ShiftLeft']||keys['ShiftRight']) ? 1.6 : 1);
+    if (player.snareTimer > 0) player.snareTimer = Math.max(0, player.snareTimer - delta);
+    const snareMult = player.snareTimer > 0 ? 0.55 : 1;
+    const speed = player.speed * ((keys['ShiftLeft']||keys['ShiftRight']) ? 1.6 : 1) * snareMult;
     player.velocity.x = mx * speed; player.velocity.z = mz * speed;
     const wasGrounded = player.onGround;
     if ((keys['Space'] || keys['NumpadDecimal']) && wasGrounded) {
@@ -6971,22 +6949,29 @@ const ghostRunner = (() => {
     const status = getEl('ghost-status');
     const marker = createPlayerModel(0xb1eee0);
     const ghostMaterials = [];
-    marker.traverse(part => {
-        if (!part.isMesh) return;
-        // Ghost styling must not change materials shared with live players.
-        const materials = (Array.isArray(part.material) ? part.material : [part.material])
-            .map(material => {
-                const copy = material.clone();
-                copy.transparent = true;
-                copy.opacity = .34;
-                copy.depthWrite = false;
-                copy.emissive.setHex(0x22433e);
-                ghostMaterials.push(copy);
-                return copy;
-            });
-        part.material = Array.isArray(part.material) ? materials : materials[0];
-        part.castShadow = part.receiveShadow = false;
-    });
+    function applyGhostStyling() {
+        ghostMaterials.length = 0;
+        const tintHex = source?.value === 'friend' ? 0xf6b05e : 0x62ffe0;
+        marker.traverse(part => {
+            if (!part.isMesh) return;
+            // Ghost styling must not change materials shared with live players.
+            const materials = (Array.isArray(part.material) ? part.material : [part.material])
+                .map(material => {
+                    const copy = material.clone();
+                    copy.transparent = true;
+                    copy.opacity = .34;
+                    copy.depthWrite = false;
+                    copy.emissive.setHex(0x22433e);
+                    if (run) copy.color.setHex(tintHex);
+                    ghostMaterials.push(copy);
+                    return copy;
+                });
+            part.material = Array.isArray(part.material) ? materials : materials[0];
+            part.castShadow = part.receiveShadow = false;
+        });
+    }
+    applyGhostStyling();
+    marker.userData.onModelReady = applyGhostStyling;
     scene.add(marker);
     marker.visible = false;
     let run = null;
@@ -8499,6 +8484,7 @@ async function bootGame() {
     // вариант) — это не блокирует запуск игры и не мешает ни одному режиму.
     await Promise.all([
         loadLevelData(),
+        typeof loadPlayerModelAsset === 'function' ? loadPlayerModelAsset() : Promise.resolve(),
         Promise.race([
             yandexPlayerInitialization,
             new Promise(resolve => setTimeout(resolve, 3000))
