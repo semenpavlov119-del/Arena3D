@@ -1,0 +1,11 @@
+{
+  "name": "arena3d",
+  "private": true,
+  "scripts": {
+    "test": "node --test --test-concurrency=1 tests/*.test.mjs",
+    "test:maps": "node --test tests/maps-and-rendering.test.mjs",
+    "test:rig": "node --test tests/player-rig-and-animation.test.mjs",
+    "test:combat": "node --test tests/combat-ai-and-optimization.test.mjs",
+    "test:multiplayer": "node --test tests/story-admin-and-multiplayer.test.mjs"
+  }
+}
