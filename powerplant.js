@@ -42,31 +42,117 @@ function drawPlantPlan(ctx,size,level) {
     }
 }
 // Route around gaps using two-metre cells; ramps link cells on different levels.
+let activeRouteGraph;
+function prepareRouteGraph(id) {
+    activeRouteGraph=null;
+    const site=terrainSites[id];
+    const config=climbMaps[id] || (site && {height:siteHeight,solids:siteSolids,levels:[0,-site.depth,site.upper]}) || ({
+        roofs:{height:roofHeight,solids:roofSolids,levels:[0,-7,8]},
+        factory:{height:factoryHeight,solids:factorySolids,levels:[0,-6,9]},
+        powerplant:{height:plantHeight,solids:plantSolids,levels:[0,-8,8]}
+    })[id];
+    if(config) activeRouteGraph=buildRouteGraph(config.height,config.solids,config.levels);
+}
+function buildRouteGraph(height,solids,levels) {
+    const nodes=new Map(), cells=[];
+    function node(x,z,h) {
+        const key=x+','+z+','+h;
+        if(nodes.has(key)) return nodes.get(key);
+        const blocked=solids.some(b=>x+.7>b.min.x && x-.7<b.max.x &&
+            z+.7>b.min.z && z-.7<b.max.z && h+2.6>b.min.y && h+.06<b.max.y);
+        const n={x,z,h,blocked,edges:null,id:cells.length};
+        cells.push(n);
+        nodes.set(key,n);
+        return n;
+    }
+    // Keep edges directed: the same horizontal cell can have several floors.
+    function edges(n) {
+        if(n.edges) return n.edges;
+        n.edges=[];
+        for(const [dx,dz] of [[2,0],[-2,0],[0,2],[0,-2]]) {
+            const x=n.x+dx,z=n.z+dz,h=height(x,z,n.h+.5);
+            if(Math.abs(x)>46*industrialScale || Math.abs(z)>46*industrialScale || Math.abs(h-n.h)>1.1) continue;
+            const next=node(x,z,h);
+            if(!next.blocked) n.edges.push(next);
+        }
+        return n.edges;
+    }
+    const limit=2*Math.floor(46*industrialScale/2);
+    for(let x=-limit;x<=limit;x+=2) for(let z=-limit;z<=limit;z+=2)
+        for(const feet of levels) edges(node(x,z,height(x,z,feet)));
+    // Pack the grid into contiguous arrays for repeated breadth-first searches.
+    let coords,links,queue,seen,prev,packed=0;
+    function pack() {
+        for(let i=packed;i<cells.length;i++) edges(cells[i]);
+        const size=cells.length;
+        if(!queue || size>queue.length) {
+            const capacity=size+256;
+            coords=new Float64Array(capacity*3);
+            links=new Int32Array(capacity*4);
+            queue=new Int32Array(capacity);
+            seen=new Float64Array(capacity);
+            prev=new Int32Array(capacity);
+            packed=0;
+        }
+        for(;packed<size;packed++) {
+            const n=cells[packed];
+            coords[3*packed]=n.x;
+            coords[3*packed+1]=n.z;
+            coords[3*packed+2]=n.h;
+            for(let j=0;j<4;j++) links[4*packed+j]=n.edges[j]?.id ?? -1;
+        }
+    }
+    pack();
+    let visit=0,lastX,lastZ,lastH;
+    const paths=new Map();
+    return function route(p,feet,gx,gz,gy) {
+        const x=Math.round(p.x/2)*2,z=Math.round(p.z/2)*2;
+        const start=node(x,z,height(x,z,feet)), goalH=height(gx,gz,gy);
+        // Nearby enemies can share a start cell. Each consumes its own array.
+        if(gx!==lastX || gz!==lastZ || goalH!==lastH) {
+            paths.clear();
+            lastX=gx; lastZ=gz; lastH=goalH;
+        }
+        if(paths.has(start)) return paths.get(start).slice();
+        visit++;
+        if(start.id>=packed) pack();
+        seen[start.id]=visit;
+        queue[0]=start.id;
+        let best=start.id,distance=Infinity,end=1;
+        for(let i=0;i<end;i++) {
+            const n=queue[i],dx=coords[3*n]-gx,dz=coords[3*n+1]-gz;
+            const score=Math.sqrt(dx*dx+dz*dz)+3*Math.abs(coords[3*n+2]-goalH);
+            if(score<distance){best=n;distance=score;}
+            if(score<1) break;
+            for(let j=4*n;j<4*n+4;j++) {
+                const next=links[j];
+                if(next<0) break;
+                if(seen[next]===visit) continue;
+                seen[next]=visit;
+                prev[next]=n;
+                queue[end++]=next;
+            }
+        }
+        // Enemy state must never retain the shared graph or mutable search links.
+        const path=[];
+        for(let i=best;i!==start.id;i=prev[i]) {
+            const {x,z,h}=cells[i];
+            path.push({x,z,h});
+        }
+        path.reverse();
+        paths.set(start,path);
+        return path.slice();
+    };
+}
 function plantRoute(enemy,target,height=plantHeight,layer=plantLayer,solids=plantSolids,force=false) {
     const d=enemy.userData,p=enemy.position,from=layer(p,d.standingHeight),to=layer(target);
     if(!force && from===1 && to===1 && !d.plantPath) return null;
     const goalX=Math.round(target.x/2)*2,goalZ=Math.round(target.z/2)*2;
     const key=[goalX,goalZ,to].join('/');
     if(d.plantGoal!==key || !d.plantPath) {
-        const sx=Math.round(p.x/2)*2,sz=Math.round(p.z/2)*2;
-        const queue=[{x:sx,z:sz,h:height(sx,sz,p.y-d.standingHeight),prev:null}],seen=new Set();
-        let best=queue[0],distance=Infinity;
-        for(let i=0;i<queue.length;i++) {
-            const n=queue[i], score=Math.hypot(n.x-goalX,n.z-goalZ)+3*Math.abs(n.h-height(goalX,goalZ,target.y));
-            if(score<distance){distance=score;best=n;}
-            if(score<1)break;
-            for(const [dx,dz] of [[2,0],[-2,0],[0,2],[0,-2]]) {
-                const x=n.x+dx,z=n.z+dz,h=height(x,z,n.h+.5),id=x+','+z+','+h;
-                if(Math.abs(x)>46*industrialScale||Math.abs(z)>46*industrialScale||Math.abs(h-n.h)>1.1||seen.has(id))continue;
-                seen.add(id);
-                if(solids.some(b=>x+.7>b.min.x && x-.7<b.max.x && z+.7>b.min.z && z-.7<b.max.z &&
-                    h+2.6>b.min.y && h+.06<b.max.y))continue;
-                queue.push({x,z,h,prev:n});
-            }
-        }
-        d.plantGoal=key;d.plantPath=[];
-        for(let n=best;n.prev;n=n.prev)d.plantPath.push(n);
-        d.plantPath.reverse();
+        const route=activeRouteGraph ??= buildRouteGraph(height,solids,[]);
+        d.plantPath=route(p,p.y-d.standingHeight,goalX,goalZ,target.y);
+        d.plantGoal=key;
     }
     while(d.plantPath.length && Math.hypot(p.x-d.plantPath[0].x,p.z-d.plantPath[0].z)<.85) d.plantPath.shift();
     if(!d.plantPath.length && from===1 && to===1) d.plantPath=null;

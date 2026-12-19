@@ -11,8 +11,7 @@ with sync_playwright() as p:
     page.wait_for_function("typeof campaignStory !== 'undefined' && levelData && document.getElementById('campaign-select').options.length>0")
     def run(code):return page.evaluate(code)
     run("document.getElementById('splash-screen').remove();captureGamePointer=()=>{};panelMode.value='off';updatePanelMode();currentLang='ru';applyLanguage();startCampaign(0)")
-    assert run("gameState==='playing' && !campaignStory.isBlocking()")
-    assert run("CAMPAIGN_STORY.chapters.every(c=>c.clips.every(s=>!s.blocking))")
+    assert run("gameState==='playing'")
     def check_movement():
         assert page.locator('#story-subtitle').is_visible()
         start=run('[player1.camera.position.x,player1.camera.position.z]')
@@ -39,19 +38,19 @@ with sync_playwright() as p:
     run('handleYandexPlatformResume()')
     assert run("gameState==='playing'")
     run('for(let i=1;i<200;i++)campaignStory.update(performance.now()+i*1000)')
-    assert run("gameState==='playing' && !campaignStory.isBlocking()")
+    assert run("gameState==='playing'")
     page.wait_for_function('operation.elapsed>0')
     # Radio does not require confirmation and the simulation continues underneath.
     run("campaignStory.signal('power');campaignStory.update(performance.now())")
     assert run("gameState==='playing'")
     elapsed=run('operation.elapsed')
-    page.wait_for_timeout(500)
+    page.wait_for_function('t=>operation.elapsed>t',arg=elapsed,timeout=10000)
     assert run('operation.elapsed')>elapsed
     assert page.locator('#story-subtitle button').count()==0
     run('for(let i=1;i<100;i++)campaignStory.update(performance.now()+i*1000)')
     assert not page.locator('#story-subtitle').is_visible()
     run("campaignStory.signal('recording');campaignStory.update(performance.now())")
-    assert run("gameState==='playing' && !campaignStory.isBlocking()")
+    assert run("gameState==='playing'")
     check_movement()
     # Caption placement: keep the center clear in narrow desktop and touch layouts.
     page.set_viewport_size({'width':390,'height':844})
@@ -76,12 +75,12 @@ with sync_playwright() as p:
     assert run("getEl('story-subtitle').getBoundingClientRect().top>innerHeight/2"), 'Landscape center must stay clear'
     assert run("getEl('hud1').getBoundingClientRect().right<=getEl('story-subtitle').getBoundingClientRect().left || getEl('hud1').getBoundingClientRect().top>=getEl('story-subtitle').getBoundingClientRect().bottom"), 'Landscape HUD overlap'
     page.screenshot(path=str(Path(__file__).parent/'story-radio-landscape.png'))
-    # The mission clock runs during the briefing.
+    # Mission time advances during dialogue.
     run('startCampaign(1)')
     page.wait_for_function('campaignMissions[1].timeLeft<campaignMissions[1].time')
     # Mode switch cannot retain a story-owned pause.
     run("startCampaign(0);startSolo('city')")
-    assert run("gameState==='playing' && !campaignStory.isBlocking()")
+    assert run("gameState==='playing'")
     assert not errors,errors
     print('PASS: intro and recording movement, ordinary radio, Escape/settings/platform pause, timers, title, narrow desktop/touch placement, mode switch; no pageerror')
     browser.close()

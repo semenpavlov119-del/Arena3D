@@ -87,8 +87,11 @@ function mazeWaypoint(enemy, target) {
     const start = mazeCellAt(enemy.position.x, enemy.position.z);
     const goal = rope ? rope.cell : mazeCellAt(target.x, target.z);
     if (start === goal) return rope ? mazeCells[goal] : null;
-    const open = mazeFloors[level].open;
-    const first = mazePath(open, start, goal)[0];
+    const floor=mazeFloors[level];
+    const routes=floor.routes ??= new Map();
+    const key=start*mazeCells.length+goal;
+    if(!routes.has(key)) routes.set(key,mazePath(floor.open,start,goal)[0]);
+    const first=routes.get(key);
     const edge = mazeEdges[first];
     if (!edge) return null;
     const center = mazeCells[start];
@@ -160,6 +163,7 @@ function applyMazeShift(shifts) {
     mazeTimeLeft = mazePeriod;
     shifts.forEach(({opening, closing}, level) => {
         const floor = mazeFloors[level];
+        floor.routes?.clear();
         for (const id of opening) floor.open.add(id);
         for (const id of closing) floor.open.delete(id);
         for (const id of [...opening, ...closing]) {

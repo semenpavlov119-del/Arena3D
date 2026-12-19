@@ -2006,7 +2006,8 @@ function decorateGreenhouse() {
     }
     const matte = color => new THREE.MeshStandardMaterial({color,roughness:.72});
     const stone=matte(0x779383), metal=matte(0x375850), soil=matte(0x334236);
-    const wood=matte(0xb59061), stem=matte(0xcfbf99), bark=matte(0x634630);
+    const wood=matte(0xb59061), stem=matte(0xcfbf99);
+    const bark=gameSurfaceTextures.applyObject(matte(0xa27d62), 'bark', 1.5);
     const cap=new THREE.MeshStandardMaterial({color:0x9e5eab,emissive:0x461e48});
     const box=(x,y,z,w,h,d,mat,solid=false)=>mesh(new THREE.BoxGeometry(w,h,d),mat,x,y,z,solid);
     const dome=new THREE.SphereGeometry(81,28,12,0,Math.PI*2,0,Math.PI/2);
@@ -2058,7 +2059,8 @@ function decorateGreenhouse() {
             }
         }
     }
-    const foliage=new THREE.InstancedMesh(new THREE.OctahedronGeometry(1),matte(0xffffff),leaves.length);
+    const leafMaterial=gameSurfaceTextures.apply(matte(0xe4f0db), 'leaves', 1.5);
+    const foliage=new THREE.InstancedMesh(new THREE.OctahedronGeometry(1),leafMaterial,leaves.length);
     leaves.forEach((m,i)=>{foliage.setMatrixAt(i,m);foliage.setColorAt(i,new THREE.Color(i%5===0?0x9bc953:i%3===0?0x35a66b:0x187949));});
     foliage.userData.noCollision=true;scene.add(foliage);parts.push(foliage);
     const dots=new THREE.BufferGeometry(); dots.setAttribute('position',new THREE.Float32BufferAttribute(spores,3));
@@ -2120,7 +2122,9 @@ function decorateGreenhouse() {
         }
     }
     // Slatted decks loop through the crowns. The rails open at each vine landing.
-    const trailY=greenhouseLevels[2], rope=matte(0x827252), vine=matte(0x4c883e);
+    const trailY=greenhouseLevels[2], rope=matte(0x827252);
+    const vine=gameSurfaceTextures.apply(matte(0x4c883e), 'leaves', 1.6);
+    const canopy=gameSurfaceTextures.apply(matte(0x375850), 'leaves', 2.8);
     for(const [x,z,w,d] of greenhouseWalkways) {
         box(x,trailY-.19,z,w,.38,d,wood,true);
         const count=Math.floor((w-.39)/.57)+1;
@@ -2160,7 +2164,7 @@ function decorateGreenhouse() {
             mesh(new THREE.CylinderGeometry(.56,1.12,12,9),bark,x,6,cz,true);
             tube([[x,7,cz],[x-side*1.7,10.8,cz],[x-side*5.2,12.9,cz+2]],.33,bark);
             for(let i=0;i<7;i++) {
-                const crown=mesh(new THREE.IcosahedronGeometry(1,1),i%3===0 ? vine : metal,
+                const crown=mesh(new THREE.IcosahedronGeometry(1,1),i%3===0 ? vine : canopy,
                     x+Math.sin(i*2.4)*3.2,13.7+(i%3)*1.25,cz+Math.cos(i*2.4)*3.7);
                 crown.scale.set(4.5,2.35,4.2);
             }
@@ -2654,6 +2658,7 @@ function applyMap(mapId) {
     if (cfg.decorate) mapDecorations = cfg.decorate();
     carveTransitOpening(map,mapDecorations);
     mapDecorations.push(...buildUndergroundStop(map));
+    prepareRouteGraph(map);
     floor.visible = map!=='shifting_maze' && !terrainSites[map] && !skyLayouts[map] && map!=='ruins' && map!=='castle' && map!=='city' && map!=='powerplant' && map!=='factory' && map!=='roofs';
     for (const portal of portals) portal.visible = gameMode !== 'netplay' && floor.visible && !indoorArenas[map] && map !== 'backstage';
     portals[2].position.z = map==='aurora_9' ? 35 : 20;
@@ -2721,7 +2726,8 @@ function assembleWeapon(group, weapon, enemy = false) {
         const tip = { pistol: -.29, shotgun: -.65, rifle: -.645, enemyRifle: -.645, sniper: -.89, plasmagun: -.56, railgun: -.835,
             lmg: -.72, plasma: -.485, rocket: -.59, flamethrower: -.67, minigun: -.715 }[key];
         const length = .12 - tip;
-        const mesh = new THREE.Mesh(geometry.clone(), new THREE.MeshStandardMaterial({ color: weapon.color, roughness: .48, metalness: .32 }));
+        const material = new THREE.MeshStandardMaterial({ color: weapon.color, roughness: .48, metalness: .32 });
+        const mesh = new THREE.Mesh(geometry.clone(), gameSurfaceTextures.applyObject(material, 'alloy', .55));
         mesh.scale.setScalar(length);
         if (key === 'lmg' || key === 'plasma') mesh.rotation.y = Math.PI;
         mesh.position.set(0, .01, tip + length / 2);
@@ -2730,6 +2736,8 @@ function assembleWeapon(group, weapon, enemy = false) {
     }
     const shell = new THREE.MeshStandardMaterial({ color: weapon.color, roughness: .48, metalness: .32 });
     const trim = new THREE.MeshStandardMaterial({ color: 0x36414a, roughness: .65 });
+    gameSurfaceTextures.applyObject(shell, 'alloy', .25);
+    gameSurfaceTextures.applyObject(trim, 'polymer', .18);
     const accent = new THREE.MeshBasicMaterial({ color: weapon.tracerColor });
     const box = (x, y, z, width, height, length, material = shell) => {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, length), material);
@@ -2917,6 +2925,7 @@ class Player {
     addHands(weapon) {
         const skinMat = new THREE.MeshStandardMaterial({ color:0xd9a066, roughness:0.75, metalness:0.05 });
         const sleeveMat = new THREE.MeshStandardMaterial({ color:0x2e3b2e, roughness:0.85, metalness:0.05 });
+        gameSurfaceTextures.applyObject(sleeveMat, 'fabric', .12);
 
         // Задняя (стреляющая) рука — обхватывает рукоятку и спусковую скобу
         const backHand = new THREE.Group();
@@ -3221,11 +3230,25 @@ function getShotObstacles() {
     return [...getCollisionMeshes(), ...hillMeshes, ...bridgeDecks, ...mapDecorations.filter(m => m.userData.deckSurface)];
 }
 
+const collisionCache = new WeakMap();
 function getCollisionBoxes() {
     const boxes = getCollisionMeshes().map(object => {
         if (object.userData.mazeBounds) return object.userData.mazeBounds;
         object.updateWorldMatrix(true,false);
+        // Only rigid leaf meshes have bounds determined by one world matrix.
+        const geometry = object.geometry;
+        const cacheable = object.isMesh && !object.children.length && !object.isSkinnedMesh &&
+            !object.isInstancedMesh && !object.morphTargetInfluences && geometry?.attributes?.position;
+        const cached = cacheable && collisionCache.get(object);
+        if (cached && cached.geometry === geometry && cached.position === geometry.attributes.position &&
+            cached.version === cached.position.version && cached.matrix.equals(object.matrixWorld) &&
+            geometry.boundingBox?.equals(cached.local)) return cached.box;
         const box = new THREE.Box3().setFromObject(object);
+        if (cacheable && geometry.boundingBox) {
+            collisionCache.set(object, { geometry, position: geometry.attributes.position,
+                version: geometry.attributes.position.version, matrix: object.matrixWorld.clone(),
+                local: geometry.boundingBox.clone(), box });
+        } else collisionCache.delete(object);
         const m=object.matrixWorld.elements;
         if(object.geometry?.type!=='BoxGeometry' || [1,2,4,6,8,9].some(i=>Math.abs(m[i])>1e-6))
             box.surfaceMesh = object;
@@ -3302,7 +3325,7 @@ function updateSearchHint(delta) {
 
 function updateMinimap() {
     if (!minimapCanvas || !minimapContext) return;
-    const shouldShow = ['playing','paused','dialogue'].includes(gameState);
+    const shouldShow = ['playing','paused'].includes(gameState);
     minimapCanvas.style.display = shouldShow ? 'block' : 'none';
     if (!shouldShow) return;
 
@@ -3953,7 +3976,12 @@ function equipEnemy(enemy) {
         part.userData.enemyWeapon = true;
         if (!part.isMesh) return;
         part.raycast = () => {};
-        if (data.isInvisible) part.material = part.material.clone();
+        if (data.isInvisible) {
+            const original = part.material;
+            part.material = original.clone();
+            part.material.onBeforeCompile = original.onBeforeCompile;
+            part.material.customProgramCacheKey = original.customProgramCacheKey;
+        }
     });
     gun.rotation.y = Math.PI;
     gun.scale.setScalar(data.isBoss ? 2 : 1.5);
@@ -4008,9 +4036,22 @@ function createSpecialEnemy(name) {
     const model = specialEnemyTemplates.get(name).clone();
     model.traverse(part => {
         if (!part.isMesh) return;
-        part.material = Array.isArray(part.material)
-            ? part.material.map(material => material.clone())
-            : part.material.clone();
+        const originals = [].concat(part.material);
+        const textured = originals.map(original => {
+            const material = original.clone();
+            if (!material.map && (!material.transparent || name === 'Enemy_Invisible_Hidden') &&
+                !material.emissive?.getHex() &&
+                !/markings|dust cloud/i.test(material.name)) {
+                let surface = 'alloy';
+                if (/skin|InvBase/i.test(material.name)) surface = 'chitin';
+                else if (/dark|graphite|deep purple/i.test(material.name)) surface = 'polymer';
+                else if (/crate panel/i.test(material.name)) surface = 'wood';
+                else if (/dirt/i.test(material.name)) surface = 'canyon';
+                gameSurfaceTextures.applyObject(material, surface, surface === 'wood' ? .85 : .5);
+            }
+            return material;
+        });
+        part.material = Array.isArray(part.material) ? textured : textured[0];
     });
     return model;
 }
@@ -4065,7 +4106,13 @@ function attachSupplyAppearance(root, type, open = false) {
         for (const group of part.groups) geometry.addGroup(group.start, group.count, group.materialIndex);
         mimicGeometry.set(key, geometry);
     }
-    const model = new THREE.Mesh(mimicGeometry.get(key), part.colors.map(color => new THREE.MeshStandardMaterial({ color })));
+    const materials = part.colors.map(color => {
+        const material = new THREE.MeshStandardMaterial({ color, roughness: .72 });
+        if (color === 0xbf1a1a) return material; // Keep the medkit cross legible.
+        const surface = color === 0x4d3821 ? 'wood' : color === 0xf2ebcc ? 'chitin' : 'polymer';
+        return gameSurfaceTextures.applyObject(material, surface, .55);
+    });
+    const model = new THREE.Mesh(mimicGeometry.get(key), materials);
     model.scale.setScalar(medkit ? .4 / .62 : .8 / .72);
     model.position.y = medkit ? -.2 : -.4;
     model.castShadow = model.receiveShadow = true;
@@ -4783,6 +4830,7 @@ function dropAmmo(pos) {
         emissive: new THREE.Color(0x004400),
         roughness: 0.3
     });
+    gameSurfaceTextures.applyObject(mat, 'alloy', .22);
 
     const box = new THREE.Mesh(geo, mat);
     box.position.set(pos.x, terrainHeight(pos.x, pos.z, pos.y) + .1, pos.z);
@@ -5507,7 +5555,7 @@ document.addEventListener('mouseup', (e) => {
 });
 window.addEventListener('blur', () => {
     mouseHeld1 = false;
-    if (gameState === 'playing' || gameState === 'dialogue') togglePause();
+    if (gameState === 'playing') togglePause();
     else pauseAllMusic();
 });
 document.addEventListener('pointerlockchange', () => {
@@ -5519,7 +5567,7 @@ renderer.domElement.addEventListener('click', () => {
 document.addEventListener('pointerlockchange', () => {
     const wasLocked = isPointerLocked;
     isPointerLocked = document.pointerLockElement === renderer.domElement;
-    if(wasLocked && !isPointerLocked && !touchMode && (gameState === 'playing' || gameState === 'dialogue')) togglePause();
+    if(wasLocked && !isPointerLocked && !touchMode && (gameState === 'playing')) togglePause();
 });
 
 // Уход с вкладки (переключение окна/вкладки, сворачивание браузера) во время игры
@@ -5528,7 +5576,7 @@ document.addEventListener('pointerlockchange', () => {
 // вкладку НЕ снимает паузу автоматически — игрок сам жмёт "Продолжить".
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
-    if (gameState === 'playing' || gameState === 'dialogue') togglePause();
+    if (gameState === 'playing') togglePause();
     else pauseAllMusic();
 });
 
@@ -5969,14 +6017,21 @@ function initializeEnemyAI(enemy) {
     return data;
 }
 
+const sightRay = new THREE.Raycaster();
+const sightHit = new THREE.Vector3();
+const sightBounds = new THREE.Box3();
 function enemyHasLineOfSight(enemy, target, distance, wallBoxes) {
     const origin = enemy.position.clone().add(new THREE.Vector3(0, 0.9, 0));
     const direction = target.clone().sub(origin).normalize();
     distance = origin.distanceTo(target);
-    if (new THREE.Raycaster(origin, direction, 0, distance).intersectObjects(hillMeshes, false).length) return false;
-    const ray = new THREE.Ray(origin, direction);
+    sightRay.set(origin, direction);
+    sightRay.far = distance;
+    if (hillMeshes.length && sightRay.intersectObjects(hillMeshes, false).length) return false;
+    sightBounds.makeEmpty().expandByPoint(origin).expandByPoint(target);
+    const ray = sightRay.ray;
     for (const box of wallBoxes) {
-        const hit = ray.intersectBox(box, new THREE.Vector3());
+        if (!sightBounds.intersectsBox(box)) continue;
+        const hit = ray.intersectBox(box, sightHit);
         if (hit && hit.distanceTo(origin) < distance) return false;
     }
     return true;
@@ -6168,7 +6223,6 @@ function animate(timestamp) {
     updateCombatFeedback(timestamp);
     updateMinimap();
     updateMissionHUD();
-    if(gameState==='dialogue') {lastTime=timestamp/1000;renderPlayerView(player1);return;}
     if (gameState !== 'playing' && gameState !== 'paused') {
         renderPlayerView(player1);
         return;
@@ -6491,14 +6545,20 @@ function animate(timestamp) {
         }
         if (gameState !== 'playing') return;
         // Удаление старых пуль
+        let bulletObstacles, explosiveObstacles;
+        const bulletRay = enemyBullets.length ? new THREE.Raycaster() : null;
         for (let i=enemyBullets.length-1;i>=0;i--) {
             const b = enemyBullets[i];
             const shot = b.userData;
             const step = Math.min(delta, Math.max(0, shot.life - shot.age));
             const distance = shot.velocity.length() * step;
-            const ray = new THREE.Raycaster(b.position, shot.velocity.clone().normalize(), 0, distance);
-            const obstacles = getShotObstacles();
-            if (shot.explosive && floor.visible) obstacles.push(floor);
+            const ray = bulletRay;
+            ray.ray.origin.copy(b.position);
+            ray.ray.direction.copy(shot.velocity).normalize();
+            ray.far = distance;
+            bulletObstacles ??= getShotObstacles();
+            const obstacles = shot.explosive && floor.visible
+                ? (explosiveObstacles ??= [...bulletObstacles, floor]) : bulletObstacles;
             const obstacle = ray.intersectObjects(obstacles, false)[0];
             const hitRadius = shot.targetsPlayer ? 1.8 : 2.8;
             const targets = shot.targetsPlayer
@@ -6529,6 +6589,8 @@ function animate(timestamp) {
             b.material.dispose();
             enemyBullets.splice(i, 1);
             if (!impact) continue;
+            // Damage callbacks may change the scene before the next shot.
+            bulletObstacles = explosiveObstacles = undefined;
             const damage = shot.damage * (DIFFICULTY_SETTINGS[difficulty]?.damageMult || 1);
             if (shot.explosive) {
                 explosionSound(impact);
@@ -6955,8 +7017,8 @@ function closeSettings() {
 }
 function togglePause() {
     if (operation?.afterChoice) return;
-    if (gameState === 'playing' || gameState === 'dialogue') { setGameState('paused'); pauseMenu.classList.remove('menu-hidden'); document.exitPointerLock?.(); pauseAllMusic(); }
-    else if (gameState === 'paused') { setGameState(campaignStory.isBlocking()?'dialogue':'playing'); pauseMenu.classList.add('menu-hidden'); captureGamePointer(); resumeGameMusic(); }
+    if (gameState === 'playing') { setGameState('paused'); pauseMenu.classList.remove('menu-hidden'); document.exitPointerLock?.(); pauseAllMusic(); }
+    else if (gameState === 'paused') { setGameState('playing'); pauseMenu.classList.add('menu-hidden'); captureGamePointer(); resumeGameMusic(); }
 }
 btnSettingsMain.addEventListener('click', () => openSettings('main'));
 btnSettingsPause.addEventListener('click', () => openSettings('pause'));
@@ -8893,7 +8955,7 @@ function updateMissionHUD() {
     const wave=getEl('wave1'); wave.hidden=gameMode==='campaign' || gameMode==='tutorial';
     if(wave.previousElementSibling) wave.previousElementSibling.hidden=wave.hidden;
     const hud=getEl('mission-objective');
-    hud.hidden=!['playing','paused','dialogue'].includes(gameState) || !['campaign','solo','basedefense'].includes(gameMode);
+    hud.hidden=!['playing','paused'].includes(gameState) || !['campaign','solo','basedefense'].includes(gameMode);
     if(hud.hidden) return;
     let text='';
     if(operation) {
@@ -8981,7 +9043,7 @@ const campaignStory = (()=>{
     const ui=key=>(copy[currentLang] || copy.en)[key];
     const text=value=>value[currentLang] || value.en;
     const duration=line=>Math.min(8,Math.max(3,1.8+text(line).length/18));
-    let entries=[],index=0,left=0,running=true,last=0,mode=null,restore=null,returnTo=null,seen=new Set(),previewProps=null,holdsCombat=false;
+    let entries=[],index=0,left=0,running=true,last=0,mode=null,restore=null,returnTo=null,seen=new Set(),previewProps=null;
     function layoutSubtitles() {
         if(subtitle.hidden)return;
         const hud=getEl('hud1').getBoundingClientRect();
@@ -9001,14 +9063,13 @@ const campaignStory = (()=>{
     }
     function clear() {
         entries=[];index=0;left=0;running=true;last=0;mode=null;restore=null;returnTo=null;seen.clear();
-        subtitle.hidden=true;preview.hidden=true;previewProps=null;holdsCombat=false;
+        subtitle.hidden=true;preview.hidden=true;previewProps=null;
         document.body.classList.remove('story-subtitles-on');
     }
     function transcript(chapter,part='all') {
         return flatten(chapter,part).map(e=>text(CAMPAIGN_STORY.speakers[e.line.speaker])+': '+text(e.line)).join('\n');
     }
     function paint() {
-        syncCombatPause();
         const e=entries[index];if(!e){subtitle.hidden=true;return;}
         const speaker=text(CAMPAIGN_STORY.speakers[e.line.speaker]),line=text(e.line);
         if(mode) {
@@ -9032,17 +9093,6 @@ const campaignStory = (()=>{
         } else {
             subtitle.querySelector('.story-speaker').textContent=speaker;
             subtitle.querySelector('.story-line').textContent=line;
-            subtitle.dataset.blocking=String(!!e.clip.blocking);
-        }
-    }
-    function syncCombatPause() {
-        const blocking=!mode && gameMode==='campaign' && !!entries[index]?.clip.blocking && ['playing','dialogue','paused'].includes(gameState);
-        if(blocking) {
-            holdsCombat=true;
-            if(gameState==='playing')setGameState('dialogue');
-        } else if(holdsCombat) {
-            holdsCombat=false;
-            if(gameState==='dialogue')setGameState('playing');
         }
     }
     function jump(value) {index=Math.max(0,Math.min(entries.length-1,value));left=duration(entries[index].line);paint();}
@@ -9059,8 +9109,7 @@ const campaignStory = (()=>{
     }
     function update(timestamp) {
         const dt=last?Math.min(.25,Math.max(0,(timestamp-last)/1000)):0;last=timestamp;
-        syncCombatPause();
-        const allowed=mode?(!document.hidden && !yandexPlatformPaused):(gameMode==='campaign' && ['playing','dialogue'].includes(gameState) && !document.hidden && !yandexPlatformPaused);
+        const allowed=mode?(!document.hidden && !yandexPlatformPaused):(gameMode==='campaign' && gameState==='playing' && !document.hidden && !yandexPlatformPaused);
         subtitle.hidden=!!mode || !allowed || index>=entries.length;
         document.body.classList.toggle('story-subtitles-on',!subtitle.hidden);
         if(!subtitle.hidden)layoutSubtitles();
@@ -9074,7 +9123,7 @@ const campaignStory = (()=>{
         left-=dt;
         if(left>0)return;
         if(index+1<entries.length)jump(index+1);
-        else if(mode){running=false;left=0;paint();}else{index=entries.length;subtitle.hidden=true;document.body.classList.remove('story-subtitles-on');syncCombatPause();}
+        else if(mode){running=false;left=0;paint();}else{index=entries.length;subtitle.hidden=true;document.body.classList.remove('story-subtitles-on');}
     }
     function open(chapter,part,kind,callback) {
         const lines=flatten(chapter,part);if(!lines.length)return;
@@ -9103,7 +9152,7 @@ const campaignStory = (()=>{
         if(saved){applyMap(saved.map);gameMode=saved.mode;player1.camera.position.copy(saved.pos);player1.yaw=saved.yaw;player1.pitch=saved.pitch;player1.health=saved.health;player1.alive=saved.alive;player1.updateHUD();}
         showMenu();callback?.();
     }
-    function dismiss() {index=entries.length;left=0;subtitle.hidden=true;document.body.classList.remove('story-subtitles-on');syncCombatPause();}
+    function dismiss() {index=entries.length;left=0;subtitle.hidden=true;document.body.classList.remove('story-subtitles-on');}
     function continueToMission() {
         if(mode==='ending'){close();return;}
         if(mode!=='preview' || !entries[index])return;
@@ -9140,7 +9189,7 @@ const campaignStory = (()=>{
             if(e.code==='Space'){running=!running;paint();}else jump(index+(e.code==='ArrowRight'?1:-1));
         }
     },true);
-    return {clear,signal,startMission,update,transcript,ui,srt,exportSrt,close,dismiss,preview:(chapter,part,callback)=>open(chapter,part,'preview',callback),ending:()=>open(10,'outro','ending',null),isPreview:()=>mode==='preview',isBlocking:()=>holdsCombat};
+    return {clear,signal,startMission,update,transcript,ui,srt,exportSrt,close,dismiss,preview:(chapter,part,callback)=>open(chapter,part,'preview',callback),ending:()=>open(10,'outro','ending',null),isPreview:()=>mode==='preview'};
 })();
 main();
 window.addEventListener('contextmenu', e=>e.preventDefault());

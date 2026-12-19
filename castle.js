@@ -118,7 +118,11 @@ function decorateCastle() {
 }
 
 // A two-metre grid distinguishes the cellar from the courtyard directly above it.
+const castleBlockedBySnapshot=new WeakMap();
 function castleEscapePath(enemy,leave,boxes) {
+    // All refugees in this frame share the same collision snapshot.
+    let blocked=castleBlockedBySnapshot.get(boxes);
+    if(!blocked) castleBlockedBySnapshot.set(boxes,blocked=new Map());
     const p=enemy.position, data=enemy.userData;
     const height=castleHeight(p.x,p.z,p.y-data.standingHeight);
     const sx=Math.round(p.x/2)*2, sz=Math.round(p.z/2)*2;
@@ -138,8 +142,11 @@ function castleEscapePath(enemy,leave,boxes) {
             const key=x+','+z+','+y;
             if(seen.has(key)||Math.abs(x)>44||Math.abs(z)>44||Math.abs(y-n.y)>1.1) continue;
             seen.add(key);
-            obstacle.min.set(x-.85,y+.04,z-.85);obstacle.max.set(x+.85,y+3.7,z+.85);
-            if(Math.hypot(x,z)<5 || boxes.some(b=>obstacle.intersectsBox(b))) continue;
+            if(!blocked.has(key)) {
+                obstacle.min.set(x-.85,y+.04,z-.85);obstacle.max.set(x+.85,y+3.7,z+.85);
+                blocked.set(key,Math.hypot(x,z)<5 || boxes.some(b=>obstacle.intersectsBox(b)));
+            }
+            if(blocked.get(key)) continue;
             queue.push({x,z,y,prev:n});
         }
     }

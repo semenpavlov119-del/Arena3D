@@ -1,5 +1,21 @@
 # Generated game surfaces
 
+## Object materials
+
+Seven new PNGs were generated with the built-in image_gen tool and resized to 512 × 512 for the game. Bark, needles, and leaves are used in the forest and greenhouse. Alloy, polymer, chitin, and fabric are used on equipment, enemy models, pickups, and first-person sleeves. The wooden supply crate also uses the existing wood texture.
+
+Shared prompt:
+
+Use case: photorealistic-natural. Generate a single square seamless repeating game base-color texture of [material]. Flat orthographic material scan, even diffuse lighting, fills entire square edge to edge. Moderate contrast suited to a stylized 3D game. No directional lighting, no large objects, no vignette, no text, no watermark.
+
+- `bark.png` — neutral medium warm brown fir bark, narrow vertical broken ridges and fine fissures, natural readable texture
+- `foliage.png` — dense overlapping dark and mid green fir needles in small irregular clusters, fully opaque edge to edge, no visible sky or gaps, stylized natural ground-facing needle canopy
+- `alloy.png` — light neutral grey satin coated metal, very fine machining grain, restrained scratches and subtly mottled abrasion, no panel lines or fasteners
+- `polymer.png` — pale neutral grey pebble-grain molded polymer with even fine stippling and mild wear, no panel lines, no icons
+- `chitin.png` — pale neutral grey alien chitin with delicate interlocking fine ridges and small flattened scales, understated organic detail, no glowing veins and no blood
+- `leaves.png` — muted medium green overlapping broad leaves and delicate leaf veins, fully opaque edge to edge, no gaps
+- `fabric.png` — pale neutral grey tightly woven dense ripstop fabric with subtle small square weave and fine fibers, flat uncreased fabric, no stitching or labels
+
 ## All-map coverage
 
 All 22 entries in MAPS have a floor, wall and construction palette in surface-textures.js. Scenery is processed after underground rooms and slopes are created. Transparent glass, emissive lights and authored display graphics are preserved. Embedded textures support opening index.html through file://.

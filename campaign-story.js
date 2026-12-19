@@ -5,7 +5,7 @@ const CAMPAIGN_STORY = {
     chapters:[]
 };
 function storyChapter(map,ru,en,clips) {CAMPAIGN_STORY.chapters.push({map,title:{ru,en},clips});}
-function storyClip(id,ru,en,lines) {return {id,blocking:false,title:{ru,en},lines:lines.map(([speaker,ru,en])=>({speaker,ru,en}))};}
+function storyClip(id,ru,en,lines) {return {id,title:{ru,en},lines:lines.map(([speaker,ru,en])=>({speaker,ru,en}))};}
 storyChapter('city','Первый свет','First Light',[
     storyClip('intro','Вступление','Briefing',[
         ['operator','Противник захватил сеть «АРЕНА». Города больше не слышат друг друга.','The enemy controls the ARENA network. Our cities can no longer hear each other.'],

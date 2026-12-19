@@ -477,7 +477,6 @@
     .touch-mode.story-subtitles-on #hud1 {top:auto;bottom:max(190px,26vh);grid-template-columns:repeat(4,auto);transform:none;padding:4px 6px;gap:0 6px;}
     .touch-mode.story-subtitles-on #hud1 .value {font:700 11px/1.2 system-ui;}
     .touch-mode.story-subtitles-on #hud1 .label {font:8px/1.2 system-ui;}
-    .touch-mode.story-subtitles-on:has(#story-subtitle[data-blocking="true"]) #hud1 {bottom:max(8px,env(safe-area-inset-bottom));}
     @media(max-width:600px) {.story-toolbar {font-size:13px;padding:8px;} .story-preview-bottom {padding:10px 12px;} #story-preview-line {font-size:18px;min-height:0;margin:6px 0 12px;}}
     @media(max-height:500px) and (orientation:landscape) {#story-subtitle {left:auto;right:8px;bottom:var(--story-caption-bottom,8px);width:calc(100vw - 380px);font-size:12px;padding:6px 10px;} .story-subtitles-on #hud1 {bottom:8px;padding:4px 6px;gap:0 6px;} .story-subtitles-on #hud1 .value {font:700 11px/1.2 system-ui;} .story-subtitles-on #hud1 .label {font:8px/1.2 system-ui;} .touch-mode #story-subtitle {left:160px;right:170px;width:auto;bottom:var(--story-caption-bottom,8px);font-size:12px;} .touch-mode.story-subtitles-on #hud1 {top:auto;bottom:8px;left:160px;right:170px;max-width:none;}}
 </style>
@@ -907,7 +906,7 @@
 <script src="achievements.js"></script>
 <script src="indoor-arenas.js?v=facility-layers"></script>
 <script src="lower-rooms.js?v=traversal"></script>
-<script src="forest.js?v=bright-grass-2"></script>
+<script src="forest.js?v=object-textures"></script>
 <script src="shifting-maze.js"></script>
 <script src="powerplant.js"></script>
 <script src="terrain-sites.js"></script>
@@ -1010,13 +1009,13 @@ Quaternius (CC0 1.0).
 <script src="exotrooper-model.js?v=1"></script>
 <script src="player-animation-data.js?v=traversal"></script>
 <script src="player-animation.js?v=exotrooper"></script>
-<script src="campaign-story.js?v=dialogue-movement-2"></script>
+<script src="campaign-story.js?v=radio-3"></script>
 <script>
 // Local files cannot be fetched as WebGL textures in browsers. Load embedded PNGs instead.
-if (location.protocol === 'file:') document.write('<script src="surface-texture-data.js?v=all-maps-4"><\/script>');
+if (location.protocol === 'file:') document.write('<script src="surface-texture-data.js?v=object-textures"><\/script>');
 </script>
-<script src="surface-textures.js?v=facades-5"></script>
-<script src="game.js?v=exotrooper"></script>
+<script src="surface-textures.js?v=object-textures"></script>
+<script src="game.js?v=object-textures"></script>
 <script src="touch.js?v=panel2"></script>
 </body>
 </html>

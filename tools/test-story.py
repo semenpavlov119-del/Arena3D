@@ -116,10 +116,10 @@ try:
         assert not page.locator('#story-subtitle').is_visible()
         run("campaignStory.signal('recording');campaignStory.update(performance.now())")
         assert page.locator('#story-subtitle').is_visible(), 'Later story events must remain available'
-        assert run("gameState==='playing' && !campaignStory.isBlocking()")
+        assert run("gameState==='playing'")
         run('for(let i=1;i<150;i++)campaignStory.update(performance.now()+i*1000)')
         assert not page.locator('#story-subtitle').is_visible()
-        assert run("gameState==='playing' && !campaignStory.isBlocking()")
+        assert run("gameState==='playing'")
         run("showMenu();currentLang='en';applyLanguage();campaignStory.preview(9,'intro',null)")
         assert page.locator('#story-continue').inner_text()=='Continue to mission'
         assert page.locator('#story-play').text_content()=='Pause dialogue'

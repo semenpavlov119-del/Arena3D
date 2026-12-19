@@ -116,7 +116,15 @@ function decorateForest() {
     };
     function part(shape,x,y,z,w,h,d,color,solid=false,rx=0,rz=0,lit=false) {
         const key=shape+'/'+color+'/'+lit;
-        const material=()=>new THREE.MeshStandardMaterial({color,roughness:.92,flatShading:true,emissive:lit?color:0});
+        const material=()=>{
+            const mat=new THREE.MeshStandardMaterial({color,roughness:.92,flatShading:true,emissive:lit?color:0});
+            if (shape==='pine') return gameSurfaceTextures.apply(mat, 'foliage', 1.9);
+            if (shape==='log' && color===bark) {
+                mat.color.setHex(0xa27d62);
+                return gameSurfaceTextures.applyObject(mat, 'bark', .75);
+            }
+            return mat;
+        };
         transform.position.set(x,y,z);transform.rotation.set(rx,0,rz);
         transform.scale.set(w,h,d);transform.updateMatrix();
         if (solid) {

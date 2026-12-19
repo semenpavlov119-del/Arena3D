@@ -1,8 +1,9 @@
-// Generated base-color surfaces. Coordinates are in world metres, including instancing.
+// Generated base-color textures for scenery and moving models.
 const gameSurfaceTextures = (() => {
     const loader = new THREE.TextureLoader();
     const textures = {};
-    for (const name of ['asphalt','concrete','metal','grass','canyon','ruins','snow','wood','carpet']) {
+    for (const name of ['asphalt','concrete','metal','grass','canyon','ruins','snow','wood','carpet',
+        'bark','foliage','leaves','alloy','polymer','chitin','fabric']) {
         const texture = loader.load(window.gameSurfaceTextureData?.[name] || 'textures/generated/' + name + '.png');
         texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
         texture.colorSpace = THREE.SRGBColorSpace;
@@ -11,37 +12,50 @@ const gameSurfaceTextures = (() => {
     }
     function apply(material, name, metres = 4) {
         if (!material || material.userData.generatedSurface || !textures[name]) return material;
-        material.map = textures[name];
         // A dark solid-colour tint was hiding the base-colour detail.
         // Retain a little of the original palette while allowing the texture to show.
         material.color.lerp(new THREE.Color(0xffffff), material.userData.surfaceTintMix ?? .7);
         material.metalness = name === 'metal' ? Math.max(.35, material.metalness) : 0;
         material.roughness = name === 'metal' ? .65 : .9;
+        return project(material, name, metres, 'world');
+    }
+
+    function applyObject(material, name, tileSize) {
+        return project(material, name, tileSize, 'local');
+    }
+
+    // Sample along three axes so imported geometry works even without UVs.
+    // Moving models sample in local space so the texture stays on the model.
+    function project(material, name, tileSize, space) {
+        material.map = textures[name];
         material.userData.generatedSurface = name;
+        const world = space === 'world';
         material.onBeforeCompile = shader => {
-            shader.uniforms.surfaceMetres = {value: metres};
-            shader.vertexShader = 'varying vec3 surfaceWorldPosition;\n' + shader.vertexShader;
-            shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `
-                vec4 surfacePosition = vec4(transformed, 1.0);
+            shader.uniforms.surfaceTileSize = {value: tileSize};
+            shader.vertexShader = 'varying vec3 surfacePosition;\n' + shader.vertexShader;
+            const position = world ? `
+                vec4 projectedWorld = vec4(transformed, 1.0);
                 #ifdef USE_INSTANCING
-                    surfacePosition = instanceMatrix * surfacePosition;
+                    projectedWorld = instanceMatrix * projectedWorld;
                 #endif
-                surfaceWorldPosition = (modelMatrix * surfacePosition).xyz;
-                #include <project_vertex>`);
-            shader.fragmentShader = 'varying vec3 surfaceWorldPosition;\nuniform float surfaceMetres;\n' + shader.fragmentShader;
+                surfacePosition = (modelMatrix * projectedWorld).xyz;
+                ` : 'surfacePosition = transformed;';
+            shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', position + '\n#include <project_vertex>');
+            shader.fragmentShader = 'varying vec3 surfacePosition;\nuniform float surfaceTileSize;\n' + shader.fragmentShader;
             const chunk = THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', `(
-                texture2D(map, surfaceWorldPosition.yz / surfaceMetres) * surfaceBlend.x +
-                texture2D(map, surfaceWorldPosition.xz / surfaceMetres) * surfaceBlend.y +
-                texture2D(map, surfaceWorldPosition.xy / surfaceMetres) * surfaceBlend.z)`);
+                texture2D(map, surfacePosition.${world ? 'yz' : 'zy'} / surfaceTileSize) * surfaceBlend.x +
+                texture2D(map, surfacePosition.xz / surfaceTileSize) * surfaceBlend.y +
+                texture2D(map, surfacePosition.xy / surfaceTileSize) * surfaceBlend.z)`);
             const brightChunk = chunk.replace('diffuseColor *= sampledDiffuseColor;',
-                'sampledDiffuseColor.rgb *= 1.5; diffuseColor *= sampledDiffuseColor;');
+                world ? 'sampledDiffuseColor.rgb *= 1.5; diffuseColor *= sampledDiffuseColor;'
+                    : 'sampledDiffuseColor.rgb = mix(vec3(1.0), sampledDiffuseColor.rgb * 1.5, 0.75); diffuseColor *= sampledDiffuseColor;');
             shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
-                vec3 surfaceBlend = abs(normalize(cross(dFdx(surfaceWorldPosition), dFdy(surfaceWorldPosition))));
+                vec3 surfaceBlend = abs(normalize(cross(dFdx(surfacePosition), dFdy(surfacePosition))));
                 surfaceBlend = pow(surfaceBlend, vec3(8.0));
                 surfaceBlend /= max(dot(surfaceBlend, vec3(1.0)), 0.0001);
                 ` + brightChunk);
         };
-        material.customProgramCacheKey = () => 'generated-world-surfaces-bright-v2';
+        material.customProgramCacheKey = () => 'generated-surfaces-' + space;
         material.needsUpdate = true;
         return material;
     }
@@ -113,5 +127,5 @@ const gameSurfaceTextures = (() => {
             }
         });
     }
-    return {textures, apply, decorate, profiles, floorSurface};
+    return {textures, apply, applyObject, decorate, profiles, floorSurface};
 })();
