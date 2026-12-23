@@ -115,17 +115,32 @@ function updateScoutWeaponPose(data) {
             .add(exo.forearm.position);
         socket.position.add(exotrooperWristPosition.copy(exo.wristOffset).applyQuaternion(exo.forearm.quaternion));
     } else socket.position.copy(hand.position);
+    // Keep the barrel aligned with the aim while following the animated wrist.
+    if (data.animation !== 'reload') {
+        socket.position.add(exotrooperWristPosition.copy(exotrooperScoutWrist)
+            .applyQuaternion(socket.quaternion)).sub(exotrooperScoutWrist);
+        socket.quaternion.identity();
+    }
 }
 
 const exotrooperScoutWrist = new THREE.Vector3(.07, -.59, 1.29);
 const exotrooperWristPosition = new THREE.Vector3();
-let useExotrooper = typeof exotrooperModelData !== 'undefined';
-try { useExotrooper &&= localStorage.getItem('arena.playerModel') !== 'scout'; } catch {}
+const playerStyles = ['Mixamo','Exotrooper','Scout'];
+let playerStyle = 'Mixamo';
+try {
+    const saved = localStorage.getItem('arena.heroStyle');
+    if (playerStyles.includes(saved)) playerStyle = saved;
+} catch {}
+let useExotrooper = playerStyle === 'Exotrooper';
 
 function syncPlayerAppearance(player) {
     const model = player.model;
     const data = model?.userData;
-    if (!data?.animatedBody) return;
+    if (!data?.animatedBody || data.style === playerStyle) return;
+    data.style = playerStyle;
+    if (playerStyle === 'Mixamo' && !data.hero) data.hero = createMixHero(model);
+    if (data.hero) data.hero.group.visible = playerStyle === 'Mixamo';
+    for (const part of data.animatedBody.children) if (part.isMesh) part.visible = playerStyle === 'Scout';
     if (useExotrooper && !data.exotrooper) {
         data.exotrooper = createExotrooper(data.animatedBody);
         data.exotrooper.group.visible = false;
@@ -134,7 +149,7 @@ function syncPlayerAppearance(player) {
     const exo = data.exotrooper;
     if (!exo || exo.group.visible === useExotrooper) return;
     exo.group.visible = useExotrooper;
-    for (const part of exo.scoutParts) part.visible = !useExotrooper;
+
     if (useExotrooper) updateExotrooperPose(exo);
     updateScoutWeaponPose(data);
 }
@@ -166,6 +181,12 @@ function syncScoutWeapon(player) {
         part.layers.set(0);
         if (part.isMesh) part.castShadow = part.receiveShadow = true;
     });
+    gun.traverse(part => {
+        if (part.material?.isMeshStandardMaterial) {
+            part.material.emissive.copy(part.material.color).multiplyScalar(.28);
+            part.material.emissive.addScalar(.024);
+        }
+    });
     const flash = new THREE.Mesh(new THREE.SphereGeometry(.055, 8, 6),
         new THREE.MeshBasicMaterial({ color: 0xffc566, transparent: true, opacity: 0, depthWrite: false }));
     flash.position.copy(muzzle);
@@ -174,6 +195,7 @@ function syncScoutWeapon(player) {
     data.animatedBody.add(socket);
     data.weaponSocket = socket;
     data.worldWeapon = gun;
+    data.weaponKey = weapons[player.weaponIndex].key;
     data.worldMuzzle = muzzle;
     data.worldFlash = flash;
     data.worldWeaponIndex = player.weaponIndex;
@@ -183,28 +205,36 @@ function animateScout(player, delta) {
     const model = player.model;
     if (!model?.userData.animatedBody) return;
     syncScoutWeapon(player);
+    syncPlayerAppearance(player);
     const now = performance.now() / 1000;
     model.userData.worldFlash.material.opacity = now - player.lastShot < .06 ? 1 : 0;
     const keys = player === player1 ? keyState1 : keyState2;
     const moving = Math.hypot(player.velocity.x, player.velocity.z);
-    const state = player === player2 && gameMode === 'netplay' && player.remoteAnimation ? player.remoteAnimation : player.traversalKind || (player.reloading ? 'reload' : now - (player.lastThrow || -10) < .7 ? 'throw'
-        : now - player.lastShot < .22 ? 'shoot' : !player.onGround ? 'jump'
-        : keys.ControlLeft || keys.ControlRight ? 'crouch'
-        : moving > player.speed * 1.2 ? 'run' : moving > .1 ? 'walk' : 'idle');
     const data = model.userData;
-    data.weaponSocket.visible = !['ladder','rope','ride','lift'].includes(state);
+    const remote = player === player2 && gameMode === 'netplay';
+    const movement = !player.onGround ? 'jump' : keys.ControlLeft || keys.ControlRight ? 'crouch'
+        : moving > player.speed * 1.2 ? 'run' : moving > .1 ? ((keys.KeyS || keys.ArrowDown) ? 'walkBack' : 'walk') : 'idle';
+    const action = remote && player.remoteAnimation ? player.remoteAnimation : player.traversalKind ||
+        (player.reloading ? 'reload' : now - (player.lastThrow || -10) < .7 ? 'throw'
+        : now - player.lastShot < .22 ? 'shoot' : movement);
+    // The imported firing take is crouched. Keep the current gait and recoil only the gun.
+    const state = action === 'shoot' && data.hero?.group.visible ? (remote ? data.lastGait || 'idle' : movement) : action;
+    if (['idle','run','walk','walkBack','jump','crouch'].includes(state)) data.lastGait = state;
+    data.weaponSocket.visible = !['throw','ladder','rope','ride','lift'].includes(state);
     if (data.animation !== state) { data.animation = state; data.animationTime = 0; }
     data.animationTime += delta;
     const clip = scoutAnimationData.clips[state];
-    const looping = ['idle','walk','run','crouch','ladder','rope','ride','lift'].includes(state);
+    const looping = ['idle','walk','walkBack','run','crouch','ladder','rope','ride','lift'].includes(state);
     let time = data.animationTime;
     if (state === 'reload' && !(player === player2 && gameMode === 'netplay')) time = (now - player.reloadStart) / RELOAD_DURATION * clip.duration;
     const fraction = looping ? (time % clip.duration) / clip.duration : Math.min(time / clip.duration, 1);
+    if (data.hero?.group.visible) poseMixHero(data,state,fraction,delta,now-player.lastShot);
     const index = Math.min(clip.frames.length-1, Math.max(0, fraction * (clip.frames.length-1)));
     const a = clip.frames[Math.floor(index)], b = clip.frames[Math.min(Math.floor(index)+1,clip.frames.length-1)];
     const matrix = new THREE.Matrix4(), position = new THREE.Vector3(), rotation = new THREE.Quaternion(), scale = new THREE.Vector3();
     const positionB = new THREE.Vector3(), rotationB = new THREE.Quaternion(), scaleB = new THREE.Vector3();
     for (const mesh of data.animatedBody.children) {
+        if (mesh === data.weaponSocket) continue;
         matrix.fromArray(a[mesh.userData.bone]).decompose(position,rotation,scale);
         matrix.fromArray(b[mesh.userData.bone]).decompose(positionB,rotationB,scaleB);
         const alpha = index-Math.floor(index);
@@ -213,7 +243,7 @@ function animateScout(player, delta) {
         mesh.position.lerp(position,blend);mesh.quaternion.slerp(rotation,blend);
     }
     if (data.exotrooper?.group.visible) updateExotrooperPose(data.exotrooper);
-    updateScoutWeaponPose(data);
+    if (!data.hero?.group.visible) updateScoutWeaponPose(data);
 }
 let thirdPersonEnabled = true;
 try { thirdPersonEnabled = localStorage.getItem('arena.thirdPerson') !== 'false'; } catch {}
@@ -223,7 +253,7 @@ function updateViewButton() {
         : (thirdPersonEnabled ? 'View: third person · V' : 'View: first person · V');
     const modelButton = document.getElementById('btn-player-model');
     const label = document.documentElement.lang === 'en' ? 'Player model' : 'Модель игрока';
-    modelButton.textContent = `${label}: ${useExotrooper ? 'Exotrooper' : 'Scout'}`;
+    modelButton.textContent = `${label}: ${playerStyle}`;
 }
 function togglePlayerView() {
     thirdPersonEnabled = !thirdPersonEnabled;
@@ -234,8 +264,9 @@ document.getElementById('btn-camera-view').addEventListener('click', togglePlaye
 const playerModelButton = document.getElementById('btn-player-model');
 playerModelButton.hidden = typeof exotrooperModelData === 'undefined';
 playerModelButton.addEventListener('click', () => {
-    useExotrooper = !useExotrooper;
-    try { localStorage.setItem('arena.playerModel', useExotrooper ? 'exotrooper' : 'scout'); } catch {}
+    playerStyle = playerStyles[(playerStyles.indexOf(playerStyle)+1)%playerStyles.length];
+    useExotrooper = playerStyle === 'Exotrooper';
+    try { localStorage.setItem('arena.heroStyle', playerStyle); } catch {}
     updateViewButton();
 });
 window.addEventListener('keydown', event => {
