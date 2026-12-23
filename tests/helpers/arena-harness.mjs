@@ -324,6 +324,7 @@ export async function launchBrowser() {
         '--use-angle=swiftshader',
         '--enable-unsafe-swiftshader',
         '--autoplay-policy=no-user-gesture-required',
+        '--mute-audio',
         '--disable-background-timer-throttling',
         '--disable-renderer-backgrounding',
         '--remote-debugging-port=0',

@@ -7,11 +7,11 @@ from aiohttp import WSMsgType, web
 
 
 ROOT = Path(__file__).resolve().parent
-PUBLIC = set("""index.html game.js enemy-ai.js surface-textures.js campaign-story.js player-model.js player-animation-data.js player-animation.js touch.css touch.js Достижения.txt music/backstage-ambient.ogg
+PUBLIC = set("""index.html game.js enemy-ai.js surface-textures.js campaign-story.js player-model.js player-animation-data.js player-animation.js enemy-model.js enemy-model-data.js touch.css touch.js Достижения.txt music/backstage-ambient.ogg
 music/doppelganger-battle.ogg achievements.js indoor-arenas.js lower-rooms.js
 forest.js shifting-maze.js powerplant.js terrain-sites.js roofs.js factory.js city.js castle.js
 ruins.js skyscraper.js equipment-models.js mimic-models.js kamikaze-model.js
-special-enemy-models.js backstage.js level.json assets/player_model.glb Alien.fbx Explosion.fbx Muzic.mp3 menu-music.mp3
+special-enemy-models.js backstage.js level.json assets/player_model.glb assets/enemies/enemy_soldier.glb Alien.fbx Explosion.fbx Muzic.mp3 menu-music.mp3
 Pistol_1.fbx Shotgun_2.fbx AssaultRifle2_1.fbx MachineGun_MDR.fbx Plasma_SciFi_Rifle.fbx
 RocketLauncher_RPG.fbx Flamethrower_TF2.fbx Minigun_Gatling.fbx
 SubmachineGun_2.fbx SniperRifle_3.fbx plasma_power_gun.fbx railgun_coilgun.fbx

@@ -1009,12 +1009,14 @@ Quaternius (CC0 1.0).
 // Local files cannot be fetched as WebGL assets over file:// in browsers. Load embedded data instead.
 if (location.protocol === 'file:') {
     document.write('<script src="player-model-data.js?v=glb-1"><\/script>');
+    document.write('<script src="enemy-model-data.js?v=glb-1"><\/script>');
     document.write('<script src="surface-texture-data.js?v=all-maps-4"><\/script>');
 }
 </script>
 <script src="player-model.js?v=glb-1"></script>
 <script src="player-animation-data.js?v=glb-1"></script>
 <script src="player-animation.js?v=glb-1"></script>
+<script src="enemy-model.js?v=glb-1"></script>
 <script src="campaign-story.js?v=dialogue-pacing-1"></script>
 <script src="surface-textures.js?v=facades-5"></script>
 <script src="enemy-ai.js?v=1"></script>

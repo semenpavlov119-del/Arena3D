@@ -3808,7 +3808,7 @@ function tintEnemy(enemy, h, s, l) {
     // составных/FBX-моделей: сохранённый при создании список может не содержать
     // материал, который в данный момент действительно рисуется.
     enemy.traverse(child => {
-        if (!child.isMesh || !child.material || child.userData.isShield || child.userData.enemyWeapon || child.userData.mimicDisguise) return;
+        if (!child.isMesh || !child.material || child.userData.isShield || child.userData.enemyWeapon || child.userData.mimicDisguise || child.userData.isHitProxy) return;
         const meshMaterials = Array.isArray(child.material) ? child.material : [child.material];
         meshMaterials.forEach(material => materials.add(material));
     });
@@ -3826,6 +3826,11 @@ function applyEnemyDamageColor(enemy) {
     // Любое успешное попадание делает врага явно красным; по мере потери
     // здоровья оттенок становится темнее. Формула работает и для боссов.
     tintEnemy(enemy, 0, 1, 0.25 + healthRatio * 0.35);
+    const rig = enemy.userData.enemyRig;
+    if (rig?.material?.emissive) {
+        rig.material.emissive.setHSL(0, 1, 0.28 + (1 - healthRatio) * 0.14);
+        rig.material.emissiveIntensity = 0.85;
+    }
 }
 
 // ===== Невидимка: прозрачность =====
@@ -3836,7 +3841,7 @@ const INVISIBLE_HIT_REVEAL_TIME = 1.5; // сколько секунд остаё
 // Проставляет прозрачность всем мешам врага (работает и с FBX-группами, и с примитивами)
 function setEnemyOpacity(enemy, opacity) {
     enemy.traverse(child => {
-        if (child.isMesh && child.material) {
+        if (child.isMesh && child.material && !child.userData.isHitProxy) {
             const mats = Array.isArray(child.material) ? child.material : [child.material];
             mats.forEach(m => { m.transparent = true; m.opacity = opacity; });
         }
@@ -3980,7 +3985,7 @@ function registerEnemy(enemy, spawnY=0) {
     const skin = data.isSniper || data.isShielded ? plateTexture : scaleTexture;
     const surfaces = new Map();
     enemy.traverse(mesh => {
-        if (!mesh.isMesh || mesh.userData.isShield || mesh.userData.mimicDisguise) return;
+        if (!mesh.isMesh || mesh.userData.isShield || mesh.userData.mimicDisguise || mesh.userData.isHitProxy) return;
         for (const material of [].concat(mesh.material)) {
             if (!material.emissive || /eye|glow/i.test(mesh.name + ' ' + material.name)) continue;
             if (!data.isKamikaze && !data.isMimic && !material.map && mesh.geometry.attributes.uv) {
@@ -3993,6 +3998,7 @@ function registerEnemy(enemy, spawnY=0) {
     data.scanSurfaces = surfaces;
     data.scanActive = false;
     if (!data.isKamikaze && !data.isMimic && !data.summit) equipEnemy(enemy);
+    if (typeof EnemyModels !== 'undefined') EnemyModels.syncWeapon(enemy);
     if (typeof EnemyAI !== 'undefined') EnemyAI.initialize(enemy);
     if (data.isInvisible) setEnemyOpacity(enemy, INVISIBLE_BASE_OPACITY);
     if (isNetCoop() && netIsHost) data.networkId = ++netMatch.enemyId;
@@ -4018,7 +4024,9 @@ function createSpecialEnemy(name) {
 }
 
 function spawnSniper(pos) {
-    const enemy = createSpecialEnemy('Enemy_Sniper');
+    const enemy = typeof EnemyModels !== 'undefined'
+        ? EnemyModels.createInstance('sniper')
+        : createSpecialEnemy('Enemy_Sniper');
     enemy.position.set(pos.x, 1.1, pos.z);
     const laserGeo = new THREE.CylinderGeometry(0.02, 0.02, 20, 4);
     const laserMat = new THREE.MeshBasicMaterial({ color: 0xff0000, transparent: true, opacity: 0.4 });
@@ -4026,10 +4034,10 @@ function spawnSniper(pos) {
     laser.position.set(.085, .24, 10);
     laser.rotation.x = Math.PI / 2;
     enemy.add(laser);
-    enemy.userData = {
+    Object.assign(enemy.userData, {
         health: 8, maxHealth: 8, speed: 1.5, lastShot: 0, shootCooldown: 4.0,
         targetDir: new THREE.Vector3(), isSniper: true, laser: laser
-    };
+    });
     enemy.castShadow = true; enemy.receiveShadow = true;
     scene.add(enemy);
     registerEnemy(enemy,pos.y || 0);
@@ -4038,18 +4046,25 @@ function spawnSniper(pos) {
 const kamikazeTemplate = new THREE.ObjectLoader().parse(kamikazeModelData);
 
 function spawnKamikaze(pos) {
-    const enemy = kamikazeTemplate.clone();
-    const bodyMaterials = [];
-    enemy.traverse(part => {
-        if (!part.isMesh) return;
-        part.material = part.material.map(material => material.clone());
-        bodyMaterials.push(...part.material);
-    });
-    enemy.position.set(pos.x, .7, pos.z);
-    enemy.userData = {
+    let enemy;
+    let bodyMaterials = [];
+    if (typeof EnemyModels !== 'undefined') {
+        enemy = EnemyModels.createInstance('kamikaze');
+        bodyMaterials = enemy.userData.bodyMaterials || [];
+        enemy.position.set(pos.x, enemy.userData.enemyRigOptions?.standingOffset ?? 1.025, pos.z);
+    } else {
+        enemy = kamikazeTemplate.clone();
+        enemy.traverse(part => {
+            if (!part.isMesh) return;
+            part.material = part.material.map(material => material.clone());
+            bodyMaterials.push(...part.material);
+        });
+        enemy.position.set(pos.x, .7, pos.z);
+    }
+    Object.assign(enemy.userData, {
         health: 2, maxHealth: 2, speed: 5, lastShot: 0, shootCooldown: Infinity,
         targetDir: new THREE.Vector3(), isKamikaze: true, exploded: false, bodyMaterials
-    };
+    });
     scene.add(enemy);
     registerEnemy(enemy,pos.y || 0);
 }
@@ -4110,13 +4125,24 @@ function spawnMimic(pos, fakeType, impostor = false) {
     if (impostor) {
         enemy.raycast = () => {};
         enemy.userData.closedModel = attachImpostorCrate(enemy);
-        const open = createSpecialEnemy('Boss_Impostor');
-        open.position.y = -1 - new THREE.Box3().setFromObject(open).min.y;
+        const open = typeof EnemyModels !== 'undefined'
+            ? EnemyModels.createInstance('impostor')
+            : createSpecialEnemy('Boss_Impostor');
+        open.position.y = typeof EnemyModels !== 'undefined'
+            ? (open.userData.enemyRigOptions?.standingOffset ?? 1.75) - 1
+            : -1 - new THREE.Box3().setFromObject(open).min.y;
         enemy.userData.openModel = open;
         enemy.userData.muzzle = new THREE.Vector3(.48, -.13, .87);
     } else {
         enemy.userData.closedModel = attachSupplyAppearance(enemy, fakeType);
-        enemy.userData.openModel = attachSupplyAppearance(enemy, fakeType, true);
+        const open = typeof EnemyModels !== 'undefined'
+            ? EnemyModels.createInstance('mimic')
+            : attachSupplyAppearance(enemy, fakeType, true);
+        if (typeof EnemyModels !== 'undefined') {
+            open.position.y = (open.userData.enemyRigOptions?.standingOffset ?? 1.0) - enemy.position.y;
+            enemy.add(open);
+        }
+        enemy.userData.openModel = open;
         enemy.userData.openModel.visible = false;
         enemy.userData.muzzle = new THREE.Vector3(0, .15, .3);
     }
@@ -4125,6 +4151,19 @@ function spawnMimic(pos, fakeType, impostor = false) {
 }
 
 function spawnInvisible(pos) {
+    if (typeof EnemyModels !== 'undefined') {
+        const enemy = EnemyModels.createInstance('invisible', { opacity: INVISIBLE_BASE_OPACITY });
+        enemy.position.set(pos.x, 1.1, pos.z);
+        Object.assign(enemy.userData, {
+            health: 6, maxHealth: 6, speed: 3.0, lastShot: 0, shootCooldown: 3.0,
+            targetDir: new THREE.Vector3(), isInvisible: true, hitRevealTimer: 0
+        });
+        setEnemyOpacity(enemy, INVISIBLE_BASE_OPACITY);
+        enemy.castShadow = true; enemy.receiveShadow = true;
+        scene.add(enemy);
+        registerEnemy(enemy,pos.y || 0);
+        return;
+    }
     const invisible = createEnemyModel('Enemy_Invisible_Hidden');
     let enemy;
     if (invisible) {
@@ -4183,12 +4222,21 @@ function createShieldMesh() {
 }
 
 function spawnShieldBearer(pos) {
-    const enemy = createSpecialEnemy('Enemy_Shieldbearer');
-    enemy.position.set(pos.x, 1.1, pos.z);
-    enemy.userData = {
+    let enemy;
+    if (typeof EnemyModels !== 'undefined') {
+        enemy = EnemyModels.createInstance('shield');
+        enemy.position.set(pos.x, enemy.userData.enemyRigOptions?.standingOffset ?? 1.125, pos.z);
+        const shield = createShieldMesh();
+        shield.position.set(0, -0.05, 0.8);
+        enemy.add(shield);
+    } else {
+        enemy = createSpecialEnemy('Enemy_Shieldbearer');
+        enemy.position.set(pos.x, 1.1, pos.z);
+    }
+    Object.assign(enemy.userData, {
         health: 12, maxHealth: 12, speed: 1.6, lastShot: 0, shootCooldown: 2.8,
         targetDir: new THREE.Vector3(), isShielded: true, turnSpeed: 1.4
-    };
+    });
     scene.add(enemy);
     registerEnemy(enemy,pos.y || 0);
 }
@@ -4382,10 +4430,12 @@ function renderRiftPulse(strength) {
 const bossLabel = getEl('boss-name');
 
 function spawnMedic(pos, boss = null, angle = 0) {
-    const medic = createSpecialEnemy('Medic_Drone');
-    medic.position.set(pos.x, boss?.userData.standingHeight ?? 1.4, pos.z);
-    medic.userData = { health: 5, maxHealth: 5, speed: 3, shootCooldown: 3,
-        lastShot: 0, targetDir: new THREE.Vector3(), isMedic: true };
+    const medic = typeof EnemyModels !== 'undefined'
+        ? EnemyModels.createInstance('medic')
+        : createSpecialEnemy('Medic_Drone');
+    medic.position.set(pos.x, boss?.userData.standingHeight ?? (typeof EnemyModels !== 'undefined' ? 1.0 : 1.4), pos.z);
+    Object.assign(medic.userData, { health: 5, maxHealth: 5, speed: 3, shootCooldown: 3,
+        lastShot: 0, targetDir: new THREE.Vector3(), isMedic: true });
     if (boss) {
         const formationOffset = new THREE.Vector3(2.6 * Math.cos(angle), 0, 2.6 * Math.sin(angle));
         if (spawnAreaIsClear(pos.x + formationOffset.x, pos.z + formationOffset.z, .75, 2.6, getCollisionBoxes())) {
@@ -4503,6 +4553,7 @@ function updateBossAbility(enemy, target, delta, walls) {
             enemy.remove(data.revealed ? data.closedModel : data.openModel);
             enemy.add(model);
         }
+        data.enemyRig = data.revealed ? data.openModel?.userData?.enemyRig || null : null;
         return false;
     }
     if (data.bossType !== 'burrower') return false;
@@ -4573,12 +4624,15 @@ function spawnEnemy(isBoss = false, specialType = null, bossOverride = null, enc
             scatterImpostorCrates(mimic);
             return;
         }
-        const enemy = new THREE.Group();
+        const useNewBossRig = typeof EnemyModels !== 'undefined';
+        const enemy = useNewBossRig
+            ? EnemyModels.createInstance(EnemyModels.getPresetForBoss(type))
+            : new THREE.Group();
         enemy.position.set(pos.x, 1.75, pos.z);
         const model = createSpecialEnemy(bossModels[type]);
         model.updateMatrixWorld(true);
 
-        enemy.userData = {
+        Object.assign(enemy.userData, {
             health: 40,
             maxHealth: 40,
             speed: 2.0,
@@ -4586,13 +4640,20 @@ function spawnEnemy(isBoss = false, specialType = null, bossOverride = null, enc
             shootCooldown: 1.2,
             targetDir: new THREE.Vector3(),
             isBoss: true
-        };
+        });
         if (type === 'aegis') attachCoreShields(enemy, model);
         if (type === 'burrower') {
             const dust = model.getObjectByName('Emergence_Dust');
-            dust.visible = false;
-            dust.raycast = () => {};
-            enemy.userData.emergenceDust = dust;
+            if (dust) {
+                dust.visible = false;
+                dust.raycast = () => {};
+                if (useNewBossRig) {
+                    dust.removeFromParent();
+                    dust.position.y -= 1.75;
+                    enemy.add(dust);
+                }
+                enemy.userData.emergenceDust = dust;
+            }
         }
         if (type === 'rift') {
             const boundary = model.getObjectByName('Field_Boundary');
@@ -4625,8 +4686,12 @@ function spawnEnemy(isBoss = false, specialType = null, bossOverride = null, enc
             trim.position.y += .23 - trimTop;
             trim.raycast = () => {};
             summit.userData.trim = trim;
-            const wardShield = ['Shield_Surface', 'Shield_Accents'].map(name => model.getObjectByName(name));
+            const wardShield = ['Shield_Surface', 'Shield_Accents'].map(name => model.getObjectByName(name)).filter(Boolean);
             for (const part of wardShield) {
+                if (useNewBossRig) {
+                    part.removeFromParent();
+                    enemy.add(part);
+                }
                 part.raycast = () => {};
                 part.userData.isShield = true;
             }
@@ -4637,9 +4702,11 @@ function spawnEnemy(isBoss = false, specialType = null, bossOverride = null, enc
             enemy.position.copy(summit.position);
             enemy.position.y += .225 + 1.75;
         }
-        const feet = new THREE.Box3().setFromObject(model.getObjectByName('Leg_L')).min.y;
-        model.position.y = -1.75 - feet;
-        enemy.add(model);
+        if (!useNewBossRig) {
+            const feet = new THREE.Box3().setFromObject(model.getObjectByName('Leg_L')).min.y;
+            model.position.y = -1.75 - feet;
+            enemy.add(model);
+        }
         scene.add(enemy);
         enemy.userData.bossType = type;
         enemy.userData.abilityTimer = 4;
@@ -4652,6 +4719,24 @@ function spawnEnemy(isBoss = false, specialType = null, bossOverride = null, enc
     }
 
     // --- ОБЫЧНЫЙ ВРАГ ---
+    if (typeof EnemyModels !== 'undefined') {
+        const enemy = EnemyModels.createInstance('normal');
+        enemy.position.set(pos.x, 1.1, pos.z);
+        Object.assign(enemy.userData, {
+            health: 5,
+            maxHealth: 5,
+            speed: 2.5 + Math.random() * 2,
+            lastShot: 0,
+            shootCooldown: 2.5 + Math.random() * 2.5,
+            targetDir: new THREE.Vector3(),
+            isBoss: false
+        });
+        enemy.castShadow = true;
+        enemy.receiveShadow = true;
+        scene.add(enemy);
+        registerEnemy(enemy,pos.y || 0);
+        return;
+    }
     const alien = createEnemyModel('Enemy_Alien');
     if (alien) {
         const enemy = new THREE.Group();
@@ -6266,12 +6351,18 @@ function animate(timestamp) {
         if (typeof EnemyAI !== 'undefined') EnemyAI.updateTraps(delta, currentTime);
         for (const enemy of [...enemies]) {
             if (!enemies.includes(enemy)) continue;
-            if (enemy.userData.trainingDummy) continue;
+            if (enemy.userData.trainingDummy) {
+                if (typeof EnemyModels !== 'undefined') EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: false });
+                continue;
+            }
             const data = initializeEnemyAI(enemy);
             const baseTarget = isNetCoop() && (!baseObject || data.isSniper)
                 ? nearestNetPlayer(enemy.position).camera.position
                 : data.summoner ? player1.camera.position : defaultTarget;
-            if(enemyLiftTravel(enemy,baseTarget,delta,wallBoxes))continue;
+            if(enemyLiftTravel(enemy,baseTarget,delta,wallBoxes)) {
+                if (typeof EnemyModels !== 'undefined') EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: false });
+                continue;
+            }
             if (climbMaps[currentMapId] && !data.buried && !data.summit && (!data.isMimic || data.revealed)) {
                 if (!mapClimbers.has(enemy)) {
                     const {layer} = climbMaps[currentMapId];
@@ -6282,6 +6373,7 @@ function animate(timestamp) {
                 }
                 if (advanceMapClimb(enemy,enemy.position,data.standingHeight,delta)) {
                     data.targetDir.set(0,0,0);
+                    if (typeof EnemyModels !== 'undefined') EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: true });
                     continue;
                 }
             }
@@ -6292,6 +6384,7 @@ function animate(timestamp) {
                 }
                 if (advanceForestClimb(enemy,enemy.position,data.standingHeight,delta)) {
                     data.targetDir.set(0,0,0);
+                    if (typeof EnemyModels !== 'undefined') EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: true });
                     continue;
                 }
             }
@@ -6303,16 +6396,24 @@ function animate(timestamp) {
                 }
                 if (advanceForestClimb(enemy,enemy.position,data.standingHeight,delta)) {
                     data.targetDir.set(0,0,0);
+                    if (typeof EnemyModels !== 'undefined') EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: true });
                     continue;
                 }
             }
-            if(currentMapId==='castle' && gameMode==='basedefense' && moveCastleRefugee(enemy,delta,wallBoxes)) continue;
+            if(currentMapId==='castle' && gameMode==='basedefense' && moveCastleRefugee(enemy,delta,wallBoxes)) {
+                if (typeof EnemyModels !== 'undefined') EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: false });
+                continue;
+            }
             const busy = updateBossAbility(enemy, baseTarget, delta, wallBoxes);
             settleEnemyOnTerrain(enemy);
-            if (busy) continue;
+            if (busy) {
+                if (typeof EnemyModels !== 'undefined') EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: false });
+                continue;
+            }
             if (data.isMimic && data.bossType !== 'impostor') {
                 data.closedModel.visible = !data.revealed;
                 data.openModel.visible = data.revealed;
+                data.enemyRig = data.revealed ? data.openModel?.userData?.enemyRig || null : null;
             }
             if (!data.isKamikaze && !data.isMimic) {
                 if (!data.gun) equipEnemy(enemy);
@@ -6405,6 +6506,9 @@ function animate(timestamp) {
                 enemy.quaternion.slerp(_shieldLookHelper.quaternion, Math.min(1, turnSpeed * delta));
             } else if (!dormantMimic) {
                 enemy.lookAt(new THREE.Vector3(target.x, enemy.position.y, target.z));
+            }
+            if (typeof EnemyModels !== 'undefined') {
+                EnemyModels.updateInstance(enemy, delta, currentTime, { climbing: false });
             }
             // В "Защите базы" враги игнорируют игрока и наносят урон базе вплотную к ней
             if (isBaseDefense() && baseObject) {
@@ -8485,6 +8589,7 @@ async function bootGame() {
     await Promise.all([
         loadLevelData(),
         typeof loadPlayerModelAsset === 'function' ? loadPlayerModelAsset() : Promise.resolve(),
+        typeof EnemyModels !== 'undefined' ? EnemyModels.load() : Promise.resolve(),
         Promise.race([
             yandexPlayerInitialization,
             new Promise(resolve => setTimeout(resolve, 3000))
