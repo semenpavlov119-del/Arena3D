@@ -1014,9 +1014,14 @@ Quaternius (CC0 1.0).
 <script src="campaign-story.js?v=radio-3"></script>
 <script>
 // Local files cannot be fetched as WebGL textures in browsers. Load embedded PNGs instead.
-if (location.protocol === 'file:') document.write('<script src="surface-texture-data.js?v=object-textures"><\/script>');
+if (location.protocol === 'file:') {
+    document.write('<script src="surface-texture-data.js?v=object-textures"><\/script>');
+    document.write('<script src="enemy-model-data.js?v=glb-1"><\/script>');
+}
 </script>
+<script src="enemy-model.js?v=glb-1"></script>
 <script src="surface-textures.js?v=object-textures"></script>
+<script src="enemy-ai.js?v=1"></script>
 <script src="game.js?v=object-textures"></script>
 <script src="touch.js?v=panel2"></script>
 </body>
