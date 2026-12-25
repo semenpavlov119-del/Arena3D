@@ -7,7 +7,7 @@ from aiohttp import WSMsgType, web
 
 
 ROOT = Path(__file__).resolve().parent
-PUBLIC = set("""index.html game.js enemy-ai.js surface-textures.js campaign-story.js player-model.js exotrooper-model.js player-animation-data.js player-animation.js enemy-model.js enemy-model-data.js textures/hero/hero.js textures/hero/mix-hero.js touch.css touch.js Достижения.txt music/backstage-ambient.ogg
+PUBLIC = set("""index.html game.js enemy-ai.js surface-textures.js campaign-story.js player-model.js exotrooper-model.js player-animation-data.js player-animation.js first-person-anim.js enemy-model.js enemy-model-data.js textures/hero/hero.js textures/hero/mix-hero.js touch.css touch.js Достижения.txt music/backstage-ambient.ogg
 music/doppelganger-battle.ogg achievements.js indoor-arenas.js lower-rooms.js
 forest.js shifting-maze.js powerplant.js terrain-sites.js roofs.js factory.js city.js castle.js
 ruins.js skyscraper.js equipment-models.js mimic-models.js kamikaze-model.js
