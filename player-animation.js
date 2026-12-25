@@ -201,6 +201,34 @@ function syncScoutWeapon(player) {
     data.worldWeaponIndex = player.weaponIndex;
     updateScoutWeaponPose(data);
 }
+function heroMovement(player,keys,speed,data,now) {
+    if (!player.onGround) {
+        data.falling = player.velocity.y < -2;
+        return data.falling ? 'fall' : 'jump';
+    }
+    if (data.falling) {
+        data.falling = false;
+        data.landUntil = now + .28;
+    }
+    if (now < data.landUntil) return 'land';
+    if (keys.ControlLeft || keys.ControlRight) return 'crouch';
+    if (player.aimHeld) return 'aim';
+    if (speed <= .1) return 'idle';
+    const back = keys.KeyS || keys.ArrowDown;
+    const left = keys.KeyA || keys.ArrowLeft;
+    const right = keys.KeyD || keys.ArrowRight;
+    if (speed > player.speed * 1.2) {
+        if (back) return left ? 'runBackLeft' : 'runBack';
+        return left ? 'runLeft' : right ? 'runRight' : 'run';
+    }
+    return back ? 'walkBack' : left ? 'left' : right ? 'strafe' : 'walk';
+}
+
+function heroEvent(player,name) {
+    const duration = {draw:.62,hit:.32,pickup:.95,victory:4.5,death:3.43}[name];
+    player.heroEvent = {name,duration,until:performance.now()/1000+duration};
+}
+
 function animateScout(player, delta) {
     const model = player.model;
     if (!model?.userData.animatedBody) return;
@@ -212,22 +240,27 @@ function animateScout(player, delta) {
     const moving = Math.hypot(player.velocity.x, player.velocity.z);
     const data = model.userData;
     const remote = player === player2 && gameMode === 'netplay';
-    const movement = !player.onGround ? 'jump' : keys.ControlLeft || keys.ControlRight ? 'crouch'
+    const mix = data.hero?.group.visible && typeof extraHero !== 'undefined';
+    const movement = mix && !remote ? heroMovement(player,keys,moving,data,now) : !player.onGround ? 'jump' : keys.ControlLeft || keys.ControlRight ? 'crouch'
         : moving > player.speed * 1.2 ? 'run' : moving > .1 ? ((keys.KeyS || keys.ArrowDown) ? 'walkBack' : 'walk') : 'idle';
+    const event = player.heroEvent;
+    if (event && (event.until <= now || (event.name === 'victory' && (moving > .1 || now-player.lastShot < .22)))) player.heroEvent = null;
     const action = remote && player.remoteAnimation ? player.remoteAnimation : player.traversalKind ||
         (player.reloading ? 'reload' : now - (player.lastThrow || -10) < .7 ? 'throw'
-        : now - player.lastShot < .22 ? 'shoot' : movement);
+        : now - player.lastShot < .22 ? 'shoot' : mix && player.heroEvent ? player.heroEvent.name : movement);
     // The imported firing take is crouched. Keep the current gait and recoil only the gun.
-    const state = action === 'shoot' && data.hero?.group.visible ? (remote ? data.lastGait || 'idle' : movement) : action;
+    const state = mix && player.alive === false ? 'death' : action === 'shoot' && data.hero?.group.visible ? (remote ? data.lastGait || 'idle' : movement) : action;
     if (['idle','run','walk','walkBack','jump','crouch'].includes(state)) data.lastGait = state;
-    data.weaponSocket.visible = !['throw','ladder','rope','ride','lift'].includes(state);
+    data.weaponSocket.visible = !['death','victory','pickup','throw','ladder','rope','ride','lift'].includes(state);
     if (data.animation !== state) { data.animation = state; data.animationTime = 0; }
     data.animationTime += delta;
-    const clip = scoutAnimationData.clips[state];
-    const looping = ['idle','walk','walkBack','run','crouch','ladder','rope','ride','lift'].includes(state);
+    const clip = scoutAnimationData.clips[state] || scoutAnimationData.clips.idle;
+    const extra = mix && extraHero[state];
+    const looping = ['left','strafe','runLeft','runBack','runBackLeft','runRight','aim','fall','idle','walk','walkBack','run','crouch','ladder','rope','ride','lift'].includes(state);
     let time = data.animationTime;
     if (state === 'reload' && !(player === player2 && gameMode === 'netplay')) time = (now - player.reloadStart) / RELOAD_DURATION * clip.duration;
-    const fraction = looping ? (time % clip.duration) / clip.duration : Math.min(time / clip.duration, 1);
+    const duration = extra ? (state === 'land' ? .28 : event?.name === state ? event.duration : extra.duration) : clip.duration;
+    const fraction = THREE.MathUtils.clamp(looping ? (time % duration) / duration : time / duration,0,1);
     if (data.hero?.group.visible) poseMixHero(data,state,fraction,delta,now-player.lastShot);
     const index = Math.min(clip.frames.length-1, Math.max(0, fraction * (clip.frames.length-1)));
     const a = clip.frames[Math.floor(index)], b = clip.frames[Math.min(Math.floor(index)+1,clip.frames.length-1)];

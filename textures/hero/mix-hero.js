@@ -52,17 +52,24 @@ function createMixHero(model) {
 
 function poseMixHero(data,state,fraction,delta,shotAge=Infinity) {
     const hero = data.hero;
-    const frames = mixHero.clips[state] || mixHero.clips[state === 'rope' ? 'ladder' : 'idle'];
+    const frames = (typeof extraHero !== 'undefined' && extraHero[state]?.frames) || mixHero.clips[state] || mixHero.clips[state === 'rope' ? 'ladder' : 'idle'];
     const index = fraction*(frames.length-1), start = Math.floor(index);
     const a = frames[start], b = frames[Math.min(start+1,frames.length-1)];
     const blend = hero.ready ? 1-Math.exp(-delta*24) : 1;
     const pos = new THREE.Vector3(), end = new THREE.Vector3();
     const rot = new THREE.Quaternion(), target = new THREE.Quaternion();
+    const armed = ['walkBack','left','strafe','runBack','runBackLeft','runRight','runLeft','fall','land','hit'].includes(state);
     hero.bones.forEach((bone,i) => {
         const j = i*7;
         pos.fromArray(a,j).lerp(end.fromArray(b,j),index-start);
         if (state === 'crouch') pos.z *= .74;
         rot.fromArray(a,j+3).slerp(target.fromArray(b,j+3),index-start);
+        if (armed && /^(Left|Right)(Shoulder|Arm|ForeArm|Hand)/.test(bone.name)) {
+            const ready = mixHero.clips.idle[0];
+            pos.fromArray(ready,j);
+            for (let d=0; d<3; d++) pos.setComponent(d,pos.getComponent(d)+THREE.MathUtils.lerp(a[21+d],b[21+d],index-start)-ready[21+d]);
+            rot.fromArray(ready,j+3);
+        }
         // Blend the captured pose before applying the grip correction.
         const source = bone.userData.sourcePosition ??= new THREE.Vector3();
         bone.position.copy(source.lerp(pos,blend));
@@ -83,7 +90,7 @@ function poseMixHero(data,state,fraction,delta,shotAge=Infinity) {
     socket.position.x += .036;
     socket.position.y += depth + kick*.018;
     socket.position.z += height + kick*.012;
-    if (socket.visible && state !== 'reload') {
+    if (socket.visible && !['reload','draw'].includes(state)) {
         const palm = point('LeftHandMiddle1').lerp(point('LeftHand'),.28);
         const shift = grip.clone().sub(palm);
         shift.y -= pistol ? .05 : .275;
@@ -95,4 +102,14 @@ function poseMixHero(data,state,fraction,delta,shotAge=Infinity) {
             if (bone.name === 'LeftForeArm') bone.position.addScaledVector(shift,.42);
         }
     }
+}
+
+// Mirror the lower body for the missing left sprint. Keep the rifle right-handed.
+if (typeof extraHero !== 'undefined') {
+    const indices = mixHero.names.map(name => mixHero.names.indexOf(name.replace(/^(Left|Right)/,side=>side==='Left'?'Right':'Left')));
+    extraHero.runLeft = {duration:extraHero.runRight.duration,frames:extraHero.runRight.frames.map(frame=>
+        indices.flatMap(i=>{
+            const [x,y,z,qx,qy,qz,w] = frame.slice(i*7,i*7+7);
+            return [-x,y,z,qx,-qy,-qz,w];
+        }))};
 }
