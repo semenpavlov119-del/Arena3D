@@ -4196,24 +4196,13 @@ function spawnMimic(pos, fakeType, impostor = false) {
     if (impostor) {
         enemy.raycast = () => {};
         enemy.userData.closedModel = attachImpostorCrate(enemy);
-        const open = typeof EnemyModels !== 'undefined'
-            ? EnemyModels.createInstance('impostor')
-            : createSpecialEnemy('Boss_Impostor');
-        open.position.y = typeof EnemyModels !== 'undefined'
-            ? (open.userData.enemyRigOptions?.standingOffset ?? 1.75) - 1
-            : -1 - new THREE.Box3().setFromObject(open).min.y;
+        const open = createSpecialEnemy('Boss_Impostor');
+        open.position.y = -1 - new THREE.Box3().setFromObject(open).min.y;
         enemy.userData.openModel = open;
         enemy.userData.muzzle = new THREE.Vector3(.48, -.13, .87);
     } else {
         enemy.userData.closedModel = attachSupplyAppearance(enemy, fakeType);
-        const open = typeof EnemyModels !== 'undefined'
-            ? EnemyModels.createInstance('mimic')
-            : attachSupplyAppearance(enemy, fakeType, true);
-        if (typeof EnemyModels !== 'undefined') {
-            open.position.y = (open.userData.enemyRigOptions?.standingOffset ?? 1.0) - enemy.position.y;
-            enemy.add(open);
-        }
-        enemy.userData.openModel = open;
+        enemy.userData.openModel = attachSupplyAppearance(enemy, fakeType, true);
         enemy.userData.openModel.visible = false;
         enemy.userData.muzzle = new THREE.Vector3(0, .15, .3);
     }
@@ -4624,7 +4613,6 @@ function updateBossAbility(enemy, target, delta, walls) {
             enemy.remove(data.revealed ? data.closedModel : data.openModel);
             enemy.add(model);
         }
-        data.enemyRig = data.revealed ? data.openModel?.userData?.enemyRig || null : null;
         return false;
     }
     if (data.bossType !== 'burrower') return false;
@@ -6497,7 +6485,6 @@ function animate(timestamp) {
             if (data.isMimic && data.bossType !== 'impostor') {
                 data.closedModel.visible = !data.revealed;
                 data.openModel.visible = data.revealed;
-                data.enemyRig = data.revealed ? data.openModel?.userData?.enemyRig || null : null;
             }
             if (!data.isKamikaze && !data.isMimic) {
                 if (!data.gun) equipEnemy(enemy);
