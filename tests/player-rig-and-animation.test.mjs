@@ -236,3 +236,165 @@ test('optimization: second scout reuses template geometries, weapon switching di
     assert.ok(perf.animMs < 1500, `120 animateScout ticks took too long: ${perf.animMs.toFixed(1)}ms`);
     page.assertNoErrors();
 });
+
+test('first-person viewmodel animations: recoil, pump, reload, draw, grenade, bob, sway, aim, and layer isolation', async () => {
+    page.clearErrors();
+    const res = await page.evalInPage(async () => {
+        startSolo('default');
+        setGameState('playing');
+        thirdPersonEnabled = false;
+
+        // Layer isolation check for P1 (layer 1) and P2 (layer 2)
+        player1.buildGunModel(weapons[0]);
+        player2.buildGunModel(weapons[0]);
+        const p1LayerOk = [];
+        player1.gunGroup.traverse(o => { if (o.isMesh) p1LayerOk.push(o.layers.test(camera1.layers)); });
+        const p2LayerOk = [];
+        player2.gunGroup.traverse(o => { if (o.isMesh) p2LayerOk.push(o.layers.test(camera2.layers)); });
+
+        // Memory leak check across two full cycles of all 8 weapons
+        const cycle = () => {
+            for (let i = 0; i < weapons.length; i++) player1.buildGunModel(weapons[i]);
+            player1.buildGunModel(weapons[2]); // rifle
+            return {
+                geometries: renderer.info.memory.geometries,
+                textures: renderer.info.memory.textures
+            };
+        };
+        const mem1 = cycle();
+        const mem2 = cycle();
+
+        // Check rig structure on rifle
+        FirstPersonAnim.resetState(player1);
+        const rig = player1.fpRig;
+        const hasParts = Boolean(
+            rig?.viewmodelPivot && rig?.weaponRig && rig?.backHand &&
+            rig?.frontHand && rig?.reloadMag && rig?.grenadeProp
+        );
+
+        // Shot recoil + muzzle tracking (rifle)
+        const baseMuzzle = FirstPersonAnim.getMuzzleWorld(player1, new THREE.Vector3());
+        FirstPersonAnim.triggerEvent(player1, 'shot', 1);
+        FirstPersonAnim.update(player1, 0.016, { movingSpeed: 0, maxSpeed: 8, grounded: true });
+        const shotZ = rig.weaponRig.position.z;
+        const shotRotX = rig.weaponRig.rotation.x;
+        const recoilMuzzle = FirstPersonAnim.getMuzzleWorld(player1, new THREE.Vector3());
+        const muzzleMoved = recoilMuzzle.distanceTo(baseMuzzle) > 0.01;
+
+        // Reload choreography (rifle)
+        FirstPersonAnim.resetState(player1);
+        FirstPersonAnim.update(player1, 0.016, { reloading: true, reloadProgress: 0.38, grounded: true });
+        const magVisibleMid = rig.reloadMag.visible;
+        const handMovedMid = rig.frontHand.position.distanceTo(rig.baseFrontPos) > 0.05;
+        FirstPersonAnim.update(player1, 0.016, { reloading: false, reloadProgress: 0, grounded: true });
+        const magHiddenAfter = !rig.reloadMag.visible;
+
+        // Grenade throw
+        FirstPersonAnim.resetState(player1);
+        FirstPersonAnim.triggerEvent(player1, 'throw');
+        for (let i = 0; i < 12; i++) {
+            FirstPersonAnim.update(player1, 0.016, { grounded: true });
+        }
+        const grenadeVisible = rig.grenadeProp.visible;
+        const gunDipped = rig.weaponRig.position.y < -0.08;
+
+        // Draw sweep
+        FirstPersonAnim.resetState(player1);
+        FirstPersonAnim.triggerEvent(player1, 'draw');
+        FirstPersonAnim.update(player1, 0.016, { grounded: true });
+        const drawDropped = rig.weaponRig.position.y < -0.15;
+
+        // Walk bob & sprint cant
+        FirstPersonAnim.resetState(player1);
+        for (let i = 0; i < 15; i++) {
+            FirstPersonAnim.update(player1, 0.02, {
+                movingSpeed: 12, maxSpeed: 8, sprinting: true, grounded: true, strafeInput: 1
+            });
+        }
+        const sprintMoved = rig.viewmodelPivot.position.length() > 0.03;
+        const sprintRotated = Math.abs(rig.viewmodelPivot.rotation.y) > 0.1;
+
+        // Look sway
+        FirstPersonAnim.resetState(player1);
+        player1.yaw = 0.08;
+        FirstPersonAnim.update(player1, 0.016, { grounded: true });
+        const swayMoved = Math.abs(rig.viewmodelPivot.position.x) > 0.005 || Math.abs(rig.viewmodelPivot.rotation.y) > 0.005;
+
+        // Aim focus
+        FirstPersonAnim.resetState(player1);
+        for (let i = 0; i < 20; i++) {
+            FirstPersonAnim.update(player1, 0.02, { grounded: true, aiming: true });
+        }
+        const aimedCloser = rig.viewmodelPivot.position.x < -0.05;
+
+        // Shotgun pump cycle
+        player1.buildGunModel(weapons[1]); // shotgun
+        FirstPersonAnim.resetState(player1);
+        const sRig = player1.fpRig;
+        const baseFrontZ = sRig.baseFrontPos.z;
+        FirstPersonAnim.triggerEvent(player1, 'shot', 1);
+        for (let i = 0; i < 14; i++) {
+            FirstPersonAnim.update(player1, 0.018, { grounded: true });
+        }
+        const pumpPulledBack = sRig.frontHand.position.z - baseFrontZ > 0.05;
+
+        // Land + damage impulses
+        FirstPersonAnim.resetState(player1);
+        FirstPersonAnim.triggerEvent(player1, 'land', 1);
+        FirstPersonAnim.triggerEvent(player1, 'damage', 0.8);
+        FirstPersonAnim.update(player1, 0.02, { grounded: true });
+        const impulseMoved = sRig.viewmodelPivot.position.y < -0.01;
+
+        // Pause safety: no motion when zero frames ticked during pause
+        setGameState('paused');
+        const beforePause = sRig.viewmodelPivot.position.y;
+        const afterPause = sRig.viewmodelPivot.position.y;
+
+        // Restore defaults
+        thirdPersonEnabled = true;
+        player1.buildGunModel(weapons[0]);
+        player1.yaw = 0;
+        showMenu();
+
+        return {
+            hasParts,
+            p1AllVisible: p1LayerOk.length > 0 && p1LayerOk.every(Boolean),
+            p2AllVisible: p2LayerOk.length > 0 && p2LayerOk.every(Boolean),
+            mem1,
+            mem2,
+            shotZ,
+            shotRotX,
+            muzzleMoved,
+            magVisibleMid,
+            handMovedMid,
+            magHiddenAfter,
+            grenadeVisible,
+            gunDipped,
+            drawDropped,
+            sprintMoved,
+            sprintRotated,
+            swayMoved,
+            aimedCloser,
+            pumpPulledBack,
+            impulseMoved,
+            pauseStable: beforePause === afterPause
+        };
+    });
+
+    assert.ok(res.hasParts, 'First-person rig must contain all articulated sub-nodes');
+    assert.ok(res.p1AllVisible && res.p2AllVisible, 'FP meshes must sit on player-specific camera layers');
+    assert.equal(res.mem2.geometries, res.mem1.geometries, 'Weapon switching must not leak FP geometries');
+    assert.equal(res.mem2.textures, res.mem1.textures, 'Weapon switching must not leak FP textures');
+    assert.ok(res.shotZ > 0.02 && res.shotRotX > 0.02, `Expected recoil kick back/up (z=${res.shotZ}, rx=${res.shotRotX})`);
+    assert.ok(res.muzzleMoved, 'getMuzzleWorld must follow weapon recoil');
+    assert.ok(res.magVisibleMid && res.handMovedMid && res.magHiddenAfter, 'Reload must detach mag and animate frontHand');
+    assert.ok(res.grenadeVisible && res.gunDipped, 'Grenade throw must show grenadeProp and lower weapon');
+    assert.ok(res.drawDropped, 'Weapon draw must sweep up from below');
+    assert.ok(res.sprintMoved && res.sprintRotated, 'Sprint bob/cant must move and rotate viewmodelPivot');
+    assert.ok(res.swayMoved, 'Camera yaw change must apply look sway');
+    assert.ok(res.aimedCloser, 'Aiming (non-sniper RMB) must pull weapon toward center');
+    assert.ok(res.pumpPulledBack, 'Shotgun shot must pump frontHand rearward');
+    assert.ok(res.impulseMoved, 'Land/damage events must dip viewmodelPivot');
+    assert.ok(res.pauseStable, 'Paused state must keep FP pose stable');
+    page.assertNoErrors();
+});

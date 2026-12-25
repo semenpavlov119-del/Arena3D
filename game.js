@@ -2897,6 +2897,7 @@ class Player {
         heroEvent(this, "draw");
         this.mag = this.mags[index]; // восстанавливаем патроны, оставшиеся у выбранного оружия
         this.buildGunModel(weapons[index]);
+        if (typeof FirstPersonAnim !== 'undefined') FirstPersonAnim.triggerEvent(this, 'draw');
         this.reloading = false;
         if (this.hud.reloadBar) this.hud.reloadBar.style.opacity = 0;
         this.updateHUD();
@@ -2914,14 +2915,19 @@ class Player {
         oldMaterials.forEach(material => material.dispose());
         this.gunGroup.clear();
 
-        this.muzzleOffset = assembleWeapon(this.gunGroup, weapon);
-        const flashMat = new THREE.MeshBasicMaterial({ color:0xffaa00, transparent:true, opacity:0 });
-        const flash = new THREE.Mesh(new THREE.SphereGeometry(0.06,8,8), flashMat);
-        flash.name = "muzzleFlash"; flash.position.copy(this.muzzleOffset); this.gunGroup.add(flash);
-        const flashPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.12,0.12), new THREE.MeshBasicMaterial({ color:0xffff88, transparent:true, opacity:0, side:THREE.DoubleSide }));
-        flashPlane.name = "muzzlePlane"; flashPlane.position.copy(this.muzzleOffset); flashPlane.position.z -= .02; this.gunGroup.add(flashPlane);
-        this.addHands(weapon);
-        this.gunGroup.traverse(part => part.layers.set(this.isSecond ? 2 : 1));
+        this.muzzleOffset = typeof FirstPersonAnim !== 'undefined'
+            ? FirstPersonAnim.buildRig(this, weapon, assembleWeapon)
+            : (() => {
+                const offset = assembleWeapon(this.gunGroup, weapon);
+                const flashMat = new THREE.MeshBasicMaterial({ color:0xffaa00, transparent:true, opacity:0 });
+                const flash = new THREE.Mesh(new THREE.SphereGeometry(0.06,8,8), flashMat);
+                flash.name = "muzzleFlash"; flash.position.copy(offset); this.gunGroup.add(flash);
+                const flashPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.12,0.12), new THREE.MeshBasicMaterial({ color:0xffff88, transparent:true, opacity:0, side:THREE.DoubleSide }));
+                flashPlane.name = "muzzlePlane"; flashPlane.position.copy(offset); flashPlane.position.z -= .02; this.gunGroup.add(flashPlane);
+                this.addHands(weapon);
+                this.gunGroup.traverse(part => part.layers.set(this.isSecond ? 2 : 1));
+                return offset;
+            })();
     }
 
     addHands(weapon) {
@@ -3017,6 +3023,7 @@ class Player {
         this.grenades = 3; this.designatorCharges = 1;
         this.powerWeaponIndex = -1; this.powerWeaponTimer = 0;
         this.buildGunModel(weapons[0]); this.updateHUD();
+        if (typeof FirstPersonAnim !== 'undefined') FirstPersonAnim.resetState(this);
         const spawn = getPlayerSpawn(this.isSecond);
         this.camera.position.set(spawn.x, this.height, spawn.z);
         this.knockback.set(0,0,0);
@@ -3032,6 +3039,7 @@ class Player {
         if (gameMode === 'campaign' && this === player1 && missionProtectionUntil > 0) return;
         if (amount > 0) {
             heroEvent(this, 'hit');
+            if (typeof FirstPersonAnim !== 'undefined') FirstPersonAnim.triggerEvent(this, 'damage', Math.min(1, 0.35 + amount / 50));
             playEffect('hurt', .28);
             this.damageFeedback = Math.min(1, (this.damageFeedback || 0) + .4 + amount / 100);
         }
@@ -5738,7 +5746,8 @@ function shoot(player) {
     if (operation && player === player1) operation.shots++;
     weaponSound(wp.key);
 
-    player.recoil = 0.09;
+    if (typeof FirstPersonAnim !== 'undefined') FirstPersonAnim.triggerEvent(player, 'shot', 1);
+    else player.recoil = 0.09;
     const flash = player.gunGroup.getObjectByName('muzzleFlash');
     if (flash) flash.material.opacity = 1;
     const plane = player.gunGroup.getObjectByName('muzzlePlane');
@@ -5751,7 +5760,9 @@ function shoot(player) {
     if (worldGun) player.model.updateWorldMatrix(true, true);
     const muzzleWorld = thirdPersonEnabled && !(player === player1 && scopeActive) && worldGun
         ? worldGun.localToWorld(player.model.userData.worldMuzzle.clone())
-        : player.gunGroup.localToWorld(player.muzzleOffset.clone());
+        : (typeof FirstPersonAnim !== 'undefined'
+            ? FirstPersonAnim.getMuzzleWorld(player, new THREE.Vector3())
+            : player.gunGroup.localToWorld(player.muzzleOffset.clone()));
     const tracerColor = wp.tracerColor !== undefined ? wp.tracerColor : 0xffffaa;
     const tracerThickness = wp.tracerThickness || 0.02;
     const tracerSpeed = wp.bulletSpeed || 120;
@@ -5980,6 +5991,7 @@ function useDesignator(player) {
     if (!player.alive || player.designatorCharges <= 0) return;
     if (player === player1) awards.attack();
     player.designatorCharges--; player.updateHUD();
+    if (typeof FirstPersonAnim !== 'undefined') FirstPersonAnim.triggerEvent(player, 'designator');
     weaponSound('designator');
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(new THREE.Vector2(0,0), player.camera);
@@ -6002,6 +6014,7 @@ function throwGrenade(player) {
     if (player === player1) awards.attack();
     player.grenades--;
     player.lastThrow = performance.now() / 1000; player.updateHUD();
+    if (typeof FirstPersonAnim !== 'undefined') FirstPersonAnim.triggerEvent(player, 'throw');
     playEffect('grenade-throw', .24);
     const nade = createGrenadeModel(.16);
     nade.position.copy(player.camera.position.clone().add(new THREE.Vector3(0,0.5,0)));
@@ -6399,8 +6412,30 @@ function animate(timestamp) {
     player2.camera.rotation.order = 'YXZ'; player2.camera.rotation.y = player2.yaw; player2.camera.rotation.x = player2.pitch;
 
     [player1, player2].forEach(p => {
-        if (p.recoil > 0) { p.recoil *= Math.exp(-delta*18); if (p.recoil < 0.001) p.recoil = 0; p.gunGroup.rotation.x = -p.recoil; }
-        else p.gunGroup.rotation.x += (0 - p.gunGroup.rotation.x) * delta * 15;
+        if (typeof FirstPersonAnim !== 'undefined' && p.fpRig) {
+            const keys = p === player1 ? keyState1 : keyState2;
+            const moveSpeed = Math.hypot(p.velocity.x, p.velocity.z);
+            const strafeIn = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+            const fwdIn = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+            const reloadDur = RELOAD_DURATION * (operation?.perks.has('reload') && p === player1 ? .7 : 1);
+            FirstPersonAnim.update(p, delta, {
+                movingSpeed: moveSpeed,
+                maxSpeed: p.speed,
+                strafeInput: strafeIn,
+                forwardInput: fwdIn,
+                sprinting: Boolean(keys.ShiftLeft || keys.ShiftRight),
+                crouching: Boolean(keys.ControlLeft || keys.ControlRight),
+                grounded: p.onGround,
+                aiming: Boolean(p.aimHeld && weapons[p.weaponIndex]?.key !== 'sniper'),
+                reloading: p.reloading,
+                reloadProgress: p.reloading ? Math.min(1, (p.reloadElapsed || 0) / reloadDur) : 0,
+                traversal: Boolean(p.traversalKind),
+                scopeActive: p === player1 && scopeActive
+            });
+        } else {
+            if (p.recoil > 0) { p.recoil *= Math.exp(-delta*18); if (p.recoil < 0.001) p.recoil = 0; p.gunGroup.rotation.x = -p.recoil; }
+            else p.gunGroup.rotation.x += (0 - p.gunGroup.rotation.x) * delta * 15;
+        }
     });
 
     updatePlayerModels();
@@ -7060,7 +7095,10 @@ function updatePlayerMovement(player, keys, delta) {
     player.camera.position.y = Math.min(30, player.camera.position.y);
     if (!player.alive || !player.onGround || !wasGrounded) {
         player.stepDistance = 0;
-        if (player.alive && player.onGround && verticalSpeed < -2.5) playEffect('land', .31);
+        if (player.alive && player.onGround && verticalSpeed < -2.5) {
+            playEffect('land', .31);
+            if (typeof FirstPersonAnim !== 'undefined') FirstPersonAnim.triggerEvent(player, 'land', Math.min(1, Math.abs(verticalSpeed) / 14));
+        }
     } else if (len > 0) {
         player.stepDistance += Math.hypot(player.camera.position.x - previousX, player.camera.position.z - previousZ);
         if (player.stepDistance >= 2.45) {
