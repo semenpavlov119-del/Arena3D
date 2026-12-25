@@ -2894,6 +2894,7 @@ class Player {
         if (index === this.weaponIndex || index < 0 || index >= weapons.length) return;
         this.mags[this.weaponIndex] = this.mag; // запоминаем оставшиеся патроны текущего оружия
         this.weaponIndex = index;
+        heroEvent(this, "draw");
         this.mag = this.mags[index]; // восстанавливаем патроны, оставшиеся у выбранного оружия
         this.buildGunModel(weapons[index]);
         this.reloading = false;
@@ -2991,6 +2992,8 @@ class Player {
     }
 
     respawn() {
+        this.heroEvent = null; this.aimHeld = false;
+        if (this.model) { this.model.userData.falling = false; this.model.userData.landUntil = 0; }
         this.reloading = false; this.reloadElapsed = 0; this.setReloadProgress(0);
         this.detectorActive = false; this.detectorTimer = 0;
         this.snareTimer = 0;
@@ -3028,6 +3031,7 @@ class Player {
         if (!this.alive || hasBackstageTestProtection(this)) return;
         if (gameMode === 'campaign' && this === player1 && missionProtectionUntil > 0) return;
         if (amount > 0) {
+            heroEvent(this, 'hit');
             playEffect('hurt', .28);
             this.damageFeedback = Math.min(1, (this.damageFeedback || 0) + .4 + amount / 100);
         }
@@ -3045,7 +3049,10 @@ class Player {
             this.alive = false;
             this.updateHUD();            // обновляем HUD уже с зажатым до 0 значением
             this.camera.position.set(0,-999,0);
-            if (this.model) this.model.visible = false;
+            if (this.model?.userData.hero?.group.visible) {
+                heroEvent(this,'death');
+                this.model.visible = true;
+            } else if (this.model) this.model.visible = false;
             if (gameMode !== 'pvp' && gameMode !== 'netplay' && this === player1) {
                 // ⬅️ раньше проверялось только gameMode === 'solo', из-за чего
                 // в "Кампании" и "Обучении" здоровье могло дойти до 0, но
@@ -3132,6 +3139,21 @@ function createPlayerModel(color) {
 // A separate camera is used only to draw the over-the-shoulder view.
 function renderPlayerView(player) {
     const logical = player.camera;
+    if (!player.alive && player.heroEvent?.name === 'death' && player.model && thirdPersonEnabled) {
+        const event = player.heroEvent;
+        const now = performance.now()/1000;
+        if (now < event.until) {
+            if (gameState !== 'playing') animateScout(player, Math.min(.1,now-(event.last || now)));
+            event.last = now;
+            const view = player.thirdPersonCamera || (player.thirdPersonCamera = new THREE.PerspectiveCamera());
+            view.copy(logical,false);
+            view.position.set(1.7,1,-2.8).applyQuaternion(player.model.quaternion).add(player.model.position);
+            view.lookAt(player.model.position);
+            renderer.render(scene,view);
+            return;
+        }
+        player.model.visible = false;
+    }
     if (!['playing', 'paused'].includes(gameState) || !player.alive) {
         renderer.render(scene, logical);
         return;
@@ -5560,6 +5582,7 @@ function setGameState(nextState, syncYandexGameplay = true) {
     if (nextState !== 'playing') {
         setSniperScope(false);
         riftBlackout.style.opacity = '0';
+        player1.aimHeld = false;
         mouseHeld1 = false;
         for (const keys of [keyState1, keyState2]) for (const k of Object.keys(keys)) keys[k] = false;
         document.dispatchEvent(new Event('reset-touch'));
@@ -5643,17 +5666,21 @@ document.addEventListener('mousemove', (e) => {
 });
 let mouseHeld1 = false;
 document.addEventListener('mousedown', (e) => {
-    if (e.button === 2) setSniperScope(true);
+    if (e.button === 2) {
+        player1.aimHeld = gameState === 'playing' && isPointerLocked;
+        setSniperScope(true);
+    }
     if (e.button === 0 && isPointerLocked && gameState === 'playing' && player1.alive) {
         mouseHeld1 = true;
         shoot(player1);
     }
 });
 document.addEventListener('mouseup', (e) => {
-    if (e.button === 2) setSniperScope(false);
+    if (e.button === 2) { player1.aimHeld = false; setSniperScope(false); }
     if (e.button === 0) mouseHeld1 = false;
 });
 window.addEventListener('blur', () => {
+    player1.aimHeld = false;
     mouseHeld1 = false;
     if (gameState === 'playing') togglePause();
     else pauseAllMusic();
@@ -6083,7 +6110,7 @@ function pickupItems(player) {
             droppedItems.splice(i,1); picked = true;
         }
     }
-    if (picked) { playEffect('pickup', .22); player.updateHUD(); if (player.hud.pickupHint) player.hud.pickupHint.style.display='none'; }
+    if (picked) { heroEvent(player,'pickup'); playEffect('pickup', .22); player.updateHUD(); if (player.hud.pickupHint) player.hud.pickupHint.style.display='none'; }
     else { if (player.hud.pickupHint) { player.hud.pickupHint.style.display='block'; sessionTimeout(()=>{ if (player.hud.pickupHint) player.hud.pickupHint.style.display='none'; }, 1500); } }
 }
 
@@ -6313,6 +6340,7 @@ function animate(timestamp) {
             if (announceEl) { announceEl.style.display='block'; announceEl.textContent = t('wave_cleared', player1.wave); }
             sessionTimeout(()=> { if (announceEl) announceEl.style.display='none'; }, 2000);
             awards.win();
+            heroEvent(player1,'victory');
             awards.reset();
             if (gameMode === 'solo') {
                 ghostRunner.checkpoint(player1.wave);
@@ -7059,6 +7087,7 @@ function updatePlayerMovement(player, keys, delta) {
 
 // ==================== Меню и запуск ====================
 function showMenu() {
+    player1.heroEvent = null;
     resetArenaForModeSwitch();
     refreshCampaignMenu();
     netMatchHUD.hidden = true;
@@ -8155,7 +8184,7 @@ function handleNetMessage(msg) {
         const wasAlive = player2.alive;
         player2.camera.position.set(msg.x, msg.y, msg.z);
         player2.yaw = msg.yaw; player2.pitch = msg.pitch;
-        if (typeof msg.animation === 'string' && Object.hasOwn(scoutAnimationData.clips, msg.animation)) player2.remoteAnimation = msg.animation;
+        if (typeof msg.animation === 'string' && (Object.hasOwn(scoutAnimationData.clips, msg.animation) || Object.hasOwn(extraHero,msg.animation))) player2.remoteAnimation = msg.animation;
         player2.weaponIndex = Number.isInteger(msg.weaponIndex) && weapons[msg.weaponIndex] ? msg.weaponIndex : 0;
         player2.health = msg.health;
         player2.alive = msg.alive === true;
